@@ -65,6 +65,39 @@ Jede Einheit (ca. 20 bis 30 Minuten) hat vier Teile: Aufwärmen, Oberkörper (3 
 
 Über **„Anderer Sport“** trägst du ein, was du statt oder zusätzlich zum Plan machst. Als **Ersatz** zählt die Einheit wie erledigt, fürs Wochenziel und deine Serie. Als **Bonus** zählt sie in Statistik und Abzeichen. Mindestens ein echter Lauf pro Woche hält den Laufaufbau in Gang.
 
+## Withings-Uhr
+
+Die App zeigt zu jedem Training den Puls deiner Uhr und beachtet ihn beim Anpassen des Plans. Der Weg: Uhr, Withings-App, Apple Health, Kurzbefehl, „Läuft.“. Die Werte bleiben auf deinem iPhone.
+
+### Einmal einrichten
+
+Dieselben Schritte stehen in der App unter **Mehr → Withings-Uhr**.
+
+1. **Withings mit Apple Health verbinden.** Withings-App: **Profil**, oben rechts das Zahnrad, **„Gesundheitsdaten in Apple Health exportieren“**. Zweimal **Weiter**, dann **Herzfrequenz**, Schlaf und mindestens zwei weitere Werte einschalten, **Zulassen**. Das ist eine eigene Verbindung: Sind die Apps nur zum Einlesen verbunden, kommt kein Puls an.
+2. **Kurzbefehl bauen.** App **Kurzbefehle**, **+**, Name genau **Puls holen**. Drei Aktionen:
+   - **Health-Messungen suchen**: Typ Herzfrequenz, Startdatum in den letzten 7 Tagen, Gruppieren nach Minute.
+   - **Text** mit zwei Zeilen: die Variable „Health-Messungen“ als **Wert**, darunter „Health-Messungen“ als **Startdatum**.
+   - **In die Zwischenablage kopieren**.
+3. **Ausprobieren.** In „Läuft.“ auf **Werte holen** tippen, den Zugriff auf die Herzfrequenz erlauben (30 Tage reichen), zurück zu „Läuft.“ und **Einfügen**.
+
+Schlaf und das Zurückspringen zu „Läuft.“ lassen sich ergänzen, die Schritte stehen ebenfalls in der App. Wer einen Mac hat, kann stattdessen die fertige Datei aus dem Ordner `kurzbefehl` nehmen, dort liegt eine `LIESMICH.md`.
+
+### Im Alltag
+
+1. **Vor dem Training** auf der Uhr den Trainingsmodus starten. Nur dann misst sie den Puls durchgehend.
+2. **Danach oder einmal pro Woche** abgleichen: Withings-App öffnen, kurz zur Health-App wechseln, zurück und auf der Startseite nach unten ziehen.
+3. In „Läuft.“ **Werte holen**, dann **Einfügen**. Die App zeigt erst, was sie erkannt hat, und speichert nach **Übernehmen**.
+
+| Werte | Das macht die App damit |
+|---|---|
+| Puls beim Training | Verlauf, Mittel, höchster Wert und Zeit in fünf Belastungsbereichen |
+| Lockerer Lauf mit hohem Puls | Der nächste Lauf wird nicht schwerer, auch wenn er sich leicht anfühlte |
+| Badminton, Rad und Co. | Erscheint mit Uhrzeit, Dauer und Puls. Du wählst nur noch die Sportart |
+| Nächte | Ist der Ruhepuls deutlich höher als sonst oder die Nacht sehr kurz, schlägt die App eine leichtere Einheit vor |
+| Mehrere Wochen | Unter **Fortschritt**: dein Tempo bei gleichem Puls |
+
+Die Belastungsbereiche schätzt die App aus deinem Geburtsjahr und deinem Ruhepuls. Nimmst du Medikamente, die den Puls senken, passen sie nicht. Ein hoher Puls macht den Plan nie von selbst leichter.
+
 ## Wenn etwas nicht klappt
 
 | Problem | Lösung |
@@ -87,7 +120,7 @@ Jede Einheit (ca. 20 bis 30 Minuten) hat vier Teile: Aufwärmen, Oberkörper (3 
 | Datei | Zweck |
 |---|---|
 | `index.html` | Startseite der App |
-| `app.js` | Einstufung, Trainingsplan, Lauf-Tracker, Kraft-Player, Statistik |
+| `app.js` | Einstufung, Trainingsplan, Lauf-Tracker, Kraft-Player, Uhr-Import, Statistik |
 | `style.css` | Aussehen („Startnummer bei Nacht“) |
 | `bigshoulders-….woff2` | Schrift für Überschriften und Zahlen (SIL Open Font License, siehe `OFL-Schrift-Big-Shoulders.txt`) |
 | `sw.js` | Offline-Modus |

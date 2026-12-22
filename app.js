@@ -4,7 +4,7 @@
    Web-App (PWA) fürs iPhone. Alle Daten bleiben lokal auf dem Gerät.
    ===================================================================== */
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 
 /* ------------------------------------------------------------------ */
 /* Helfer                                                              */
@@ -120,17 +120,18 @@ const Store = (() => {
   };
 })();
 
-const PROFILE0 = { voice: true, beeps: true, kmVoice: true, remind: '18:00', adapt: true };
+const PROFILE0 = { voice: true, beeps: true, kmVoice: true, remind: '18:00', adapt: true, hrAdapt: true, hrMax: 0, birthYear: 0, buzz: false };
 let S = null; // gesamter App-Zustand
 const freshState = () => ({
   v: 1, profile: null, plan: null, items: {}, logs: [], badges: {},
   adj: {}, changes: [], tests: [], assess: null, ob: null, // persönliche Stufen, Anpassungen, Testwerte, Einstufung
+  watch: { on: false, last: null, until: 0, days: {}, open: [], skip: {}, maxSeen: 0 }, // Uhr: Nächte (Ruhepuls r, Schlaf s), noch nicht eingetragene Einheiten
   meta: { created: new Date().toISOString(), lastBackup: null, streakCarry: 0, bestStreak: 0, dismissed: {}, installHidden: false, pushMiss: 0, pushUps: 0, runHard: 0, runEasy: 0, lastSkip: 0, levelDown: null },
 });
 function migrate(s) {
   const f = freshState();
   for (const k of Object.keys(f)) if (s[k] == null) s[k] = f[k];
-  for (const k of Object.keys(f.meta)) if (s.meta[k] == null) s.meta[k] = f.meta[k];
+  for (const part of ['meta', 'watch']) for (const k of Object.keys(f[part])) if (s[part][k] == null) s[part][k] = f[part][k];
   if (s.profile) s.profile = { ...PROFILE0, ...s.profile };
   return s;
 }
@@ -379,6 +380,7 @@ const HELP = [
   { t: 'Einstufung & Testtraining', b: `<p class="small">Vor dem ersten Plan fragt die App nach Laufen, Kraft, Beschwerden und Gesundheit. Daraus ergeben sich deine Stufe, die Woche, in der du einsteigst, und die Startwerte für jede Übung.</p><p class="small">Genauer wird es mit dem Testtraining. Der <b>Kraft-Test</b> (knapp 10 Minuten) misst Liegestütze, Unterarmstütz, Seitstütz und Nacken. Beim <b>Lauf-Test</b> läufst du locker, bis du gehen musst, höchstens 30 Minuten. Du musst noch in ganzen Sätzen sprechen können, es ist kein Wettlauf.</p><p class="small">Beide Tests kannst du unter „Mehr“ jederzeit wiederholen. Unter „Fortschritt“ siehst du, was sich seit dem ersten Test getan hat.</p>` },
   { t: 'Liegestütze & Oberkörper', b: `<p class="small">In jeder Kraft-Einheit trainierst du den Oberkörper: 3 Sätze Liegestütze im Wechsel mit Rudern, dazwischen genug Pause. Für echte Kraft zählen wenige, saubere Wiederholungen nah an deiner Grenze – nicht möglichst viele.</p><p class="small">Die Liegestütze gehen in 10 Stufen von der Wand bis zu erhöhten Füßen. Nach jedem Satz tippst du an, wie viele saubere Wiederholungen du geschafft hast. Erreichst du in allen Sätzen das obere Ziel, steigt die Stufe automatisch. Klappt es zweimal hintereinander nicht, geht es eine Stufe zurück. Unter „Mehr“ kannst du die Stufe auch selbst anpassen.</p><p class="small">Das Rudern hält die Balance: Zu jeder Druckübung gehört eine Zugübung. Das schützt die Schultern und stärkt den oberen Rücken – gut für Haltung und Nacken. Bei Schulterschmerzen eine Stufe leichter wählen – Schmerz ist kein Trainingsreiz.</p>` },
   { t: 'Andere Sportarten (Badminton, Rad & Co.)', b: `<p class="small">Über „Anderer Sport“ trägst du alles ein, was du statt oder zusätzlich zum Plan machst. Als <b>Ersatz</b> zählt die Einheit wie erledigt – fürs Wochenziel und deine Serie. Als <b>Bonus</b> zählt sie in Statistik und Abzeichen.</p><p class="small">Faustregeln: Ausdauersport wie Rad, Badminton oder Schwimmen ersetzt am besten einen Lauf. Die Kraft-Einheit für Bauch, Rücken und Nacken ersetzt er nur teilweise – dann eine Nacken-Pause anhängen. Mindestens ein echter Lauf pro Woche hält den Laufaufbau in Gang. Nach einer intensiven Einheit den nächsten Lauf locker angehen.</p>` },
+  { t: 'Withings-Uhr & Puls', b: `<p class="small">Unter „Withings-Uhr“ holst du Puls und Schlaf in die App. Der Weg führt über Apple Health und einen Kurzbefehl, die Werte bleiben auf dem iPhone. Einmal pro Woche reicht: Die App ordnet alles der letzten 7 Tage deinen Einheiten zu.</p><p class="small">Starte vor jedem Training auch auf der Uhr den Trainingsmodus. Nur dann misst sie den Puls durchgehend.</p><p class="small">Bei schnellen Wechseln ist die Messung am Handgelenk ungenau. Deshalb rechnet die App mit Mittelwerten. Ein hoher Puls bremst den Plan, macht ihn aber nie von selbst leichter.</p>` },
   { t: 'Gesundheitshinweis', b: `<p class="small">Die Übungen sollen fordern, aber nicht schmerzen. Bei Schmerzen, die in Arme oder Beine ausstrahlen, Taubheitsgefühl, Schwindel, Brustschmerz oder Atemnot: sofort aufhören und ärztlich abklären lassen. Bei Vorerkrankungen vor dem Start mit deiner Ärztin oder deinem Arzt sprechen.</p>` },
 ];
 
@@ -540,7 +542,8 @@ function schedule() {
         const src = fz || tw || (typeof t === 'string' ? { code: t } : { code: t.c, name: t.n });
         return { id, w, n: ++seqNo, date, kind: 'run', code: src.code, name: src.name || null, why: tw ? tw.why : '' };
       }
-      return { id, w, n: ++seqNo, date, kind: 'kraft', variant: kraftCount++ % 2 ? 'B' : 'A', phase: wk.phase, deload: !!wk.deload };
+      const lt = p.tweaks && p.tweaks[id] && p.tweaks[id].light ? p.tweaks[id] : null; // heute leichter, wie in einer Entlastungswoche
+      return { id, w, n: ++seqNo, date, kind: 'kraft', variant: kraftCount++ % 2 ? 'B' : 'A', phase: wk.phase, deload: !!wk.deload || !!lt, light: !!lt && !wk.deload, why: lt ? lt.why : '' };
     });
     return { w, ti, start: addDays(start, w * 7), end: addDays(start, w * 7 + 6), items, deload: !!wk.deload, final: !!wk.final, phase: wk.phase, note: w === 0 && ti > 0 && !p.offset ? START_NOTE : wk.note || '' };
   });
@@ -821,9 +824,9 @@ function stepAdj(id, old, d, ph, f) {
 // Anpassungen werden mit Grund festgehalten; die letzte lässt sich zurücknehmen
 const snapState = () => JSON.parse(JSON.stringify({ planId: S.plan.id, weekSeq: S.plan.weekSeq, tweaks: S.plan.tweaks || {}, adj: S.adj, push: S.profile.pushLevel == null ? null : S.profile.pushLevel,
   meta: { runHard: S.meta.runHard, runEasy: S.meta.runEasy, lastSkip: S.meta.lastSkip || 0, levelDown: S.meta.levelDown || null, pushMiss: S.meta.pushMiss, pushUps: S.meta.pushUps } }));
-function recordChange(kind, why, lines, snap) {
+function recordChange(kind, why, lines, snap, log) {
   S.changes.forEach(x => { delete x.snap; });
-  S.changes.push({ id: uid(), at: new Date().toISOString(), kind, why, lines, snap });
+  S.changes.push({ id: uid(), at: new Date().toISOString(), kind, why, lines, snap, log });
   S.changes = S.changes.slice(-30);
   return S.changes[S.changes.length - 1];
 }
@@ -869,7 +872,7 @@ function judgeRun(l) {
   const r = l.result || 'all';
   if (l.feel === 1) return 'hard';
   if (r !== 'all') return l.feel === 2 ? 'hard' : r === 'no' && l.feel >= 4 ? 'ok' : 'tough';
-  return l.feel === 5 ? 'easy' : 'ok';
+  return l.feel === 5 && !hrHigh(l) ? 'easy' : 'ok'; // hoher Puls: nicht schwerer, auch wenn es sich leicht anfühlte
 }
 const isGoalRun = it => { const ws = schedule(), wk = ws[it.w], runs = wk.items.filter(i => i.kind === 'run'); return wk.final && it.w === ws.length - 1 && runs[runs.length - 1].id === it.id; };
 // Programm darunter; Entlastungswochen zählen nur beim Einstieg, dort sind die Läufe eine normale Zwischenstufe
@@ -890,13 +893,14 @@ function setTweak(it, code, why) {
   (S.plan.tweaks || (S.plan.tweaks = {}))[it.id] = { code, name, why }; touchPlan();
   return `${sameDay(it.date, day0()) ? 'Heute' : fmtDate(it.date)}: ${insteadOf(nameOf(code, name), old)}`;
 }
+const LONGER = 'Etwas länger, weil dir der letzte Lauf zu leicht war.';
 function adaptRun(log) {
   const it = log.planItem ? findItem(log.planItem) : null;
   if (!S.profile.adapt || !it || it.kind !== 'run' || !log.code) return null;
   const P = S.plan, M = S.meta, goal = isGoalRun(it), missed = (log.result || 'all') !== 'all';
   let v = judgeRun(log);
   if (goal && missed && v === 'ok') v = 'tough';
-  if (v === 'ok') { M.runHard = 0; M.runEasy = 0; return null; }
+  if (v === 'ok') { M.runHard = 0; M.runEasy = 0; return log.feel === 5 && !missed ? { notes: ['Dein Puls war dabei hoch. Der nächste Lauf wird deshalb nicht schwerer.'] } : null; }
   const snap = snapState(), weeks = schedule(), wk = weeks[it.w], at = Math.max(it.w, curWeekIdx(weeks)), lines = [], fort = P.level === 'fort';
   const open = () => schedule().flatMap(w => w.items).filter(i => i.kind === 'run' && i.n > it.n && !itemStatus(i) && i.date >= day0());
   const add = l => { if (l) lines.push(dot(l)); };
@@ -914,7 +918,7 @@ function adaptRun(log) {
       add(`Du überspringst eine Woche (${gone}).`); add(`Dein Plan endet jetzt eine Woche früher, am ${fmtDay(planEnd())}`);
     } else if (nx && !isGoalRun(nx) && !(weeks[nx.w].deload && P.level !== 'einstieg')) {
       why = 'Der Lauf war dir zu leicht.';
-      add(setTweak(nx, scaleRun(nx.code, 1.15), 'Etwas länger, weil dir der letzte Lauf zu leicht war.'));
+      add(setTweak(nx, scaleRun(nx.code, 1.15), LONGER));
     }
   } else {
     M.runEasy = 0; M.runHard = (M.runHard || 0) + (v === 'hard' ? 1 : 0.5);
@@ -943,7 +947,7 @@ function adaptRun(log) {
       else return { notes: ['Extra-Pausen sind in Ordnung. Der nächste Lauf wird nicht schwerer.'] };
     }
   }
-  return lines.length ? { why, plan: lines, change: recordChange('run', why, lines, snap) } : null;
+  return lines.length ? { why, plan: lines, change: recordChange('run', why, lines, snap, log.id) } : null;
 }
 
 /* Kraft */
@@ -1197,6 +1201,8 @@ const IC = {
   trash: ic('<path d="M4.5 7h15M10 11v6M14 11v6M6.5 7l1 12.5h9L17.5 7M9.5 7V4.5h5V7"/>'),
   download: ic('<path d="M12 3.5V15M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/>'),
   swap: ic('<path d="M5 8h14M15 4l4 4-4 4M19 16H5M9 12l-4 4 4 4"/>'),
+  watch: ic('<circle cx="12" cy="12" r="5.5"/><path d="M9.3 7.2 10 3h4l.7 4.2M9.3 16.8 10 21h4l.7-4.2M12 9.6V12l1.6 1.2"/>'),
+  heart: ic('<path d="M12 20C7 16.4 3.8 13.3 3.8 9.4A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 8.2 1.8c0 3.9-3.2 7-8.2 10.6z"/>'),
 };
 function wordmark() { return '<div class="wordmark" role="img" aria-label="Läuft.">Läuft<i>.</i></div>'; }
 // Ziffern mit fester Breite, damit laufende Zeiten nicht springen
@@ -1242,7 +1248,7 @@ function renderTabbar(show) {
 function afterRender(c) {
   if (c.view === 'running') RUN.updateUI();
   if (c.view === 'kraftPlayer') KP.updateStepUI();
-  if (c.view === 'log') loadRoute(c.params.id);
+  if (c.view === 'log') { loadRoute(c.params.id); bindHr(c.params.id); }
   if (c.view === 'stats') { ACT['chart-tap']({ chart: 'min', i: 9 }); ACT['chart-tap']({ chart: 'km', i: 9 }); }
 }
 function topbar(title, right = '') {
@@ -1500,10 +1506,12 @@ VIEWS.today = function viewToday() {
   else {
     const wk = weeks[ci], todays = wk.items.filter(i => sameDay(i.date, t));
     const sug = suggestion(weeks, ci), first = sug && (sug.type === 'pause' || sug.type === 'down');
-    if (first) html += suggestionCard(sug, ci);
+    if (first) html += suggestionCard(sug, ci); else html += formCard(todays);
     html += todays.length ? todays.map(heroCard).join('') : restDayCard();
+    html += fetchCard();
     const extra = S.logs.filter(l => sameDay(new Date(l.date), t) && !(l.planItem && todays.some(i => i.id === l.planItem)));
     if (extra.length) html += `<h2>Heute zusätzlich</h2>${extra.map(logRow).join('')}`;
+    html += openSessions();
     if (sug && !first) html += suggestionCard(sug, ci);
     html += weekCard(wk);
     const missed = wk.items.filter(i => i.date < t && !itemStatus(i));
@@ -1528,7 +1536,7 @@ function bibMeta(it) {
     const segs = parseRun(it.code), tot = segs.reduce((a, x) => a + x.s, 0), act = segs.filter(x => x.k !== 'walk').reduce((a, x) => a + x.s, 0);
     return act < tot ? `${fmtMin(tot)} gesamt, davon ${fmtMin(act)} laufen.` : `${fmtMin(tot)}${segs.some(x => x.k === 'fast') ? ' mit zügigen Abschnitten' : ' am Stück, locker'}.`;
   }
-  return `Ca. ${fmtMin(itemDurSec(it))} für ${KRAFT[it.variant].long}${it.deload ? ', etwas leichter (Entlastung)' : ''}.`;
+  return `Ca. ${fmtMin(itemDurSec(it))} für ${KRAFT[it.variant].long}${it.light ? ', heute etwas leichter' : it.deload ? ', etwas leichter (Entlastung)' : ''}.`;
 }
 // Kopf der Startnummer: Band, Stempel, Nummer, Titel
 function bibTop(it, extraBody = '') {
@@ -1714,7 +1722,7 @@ VIEWS.stats = function viewStats() {
     ${tile2('Andere Sportarten', s.alt)}${tile2('Einheiten gesamt', s.sessions)}
     ${tile2('Trainingszeit', s.time >= 3600 ? `${fmtNum(s.time / 3600, 1)}<small>Std.</small>` : fmtMin(s.time))}${tile2('Serie (Wochen)', `${s.streak}<small>Rekord ${s.bestStreak}</small>`)}
     ${tile2('Am Stück gelaufen', s.maxCont ? fmtMin(s.maxCont) : '–')}${tile2('Beste Ø-Pace', isFinite(s.bestPace) ? fmtPace(s.bestPace) + '<small>/km</small>' : '–')}</div>`;
-  html += pushSection() + testSection();
+  html += pushSection() + testSection() + pulseSection();
   html += `<div class="card chartcard"><b>Trainingsminuten pro Woche</b><div class="legend"><span><i class="sw" style="background:var(--run)"></i>Laufen</span><span><i class="sw" style="background:var(--kraft)"></i>Kraft</span><span><i class="sw" style="background:var(--neck)"></i>Nacken</span><span><i class="sw" style="background:var(--alt)"></i>Anderer Sport</span></div><div class="readout" id="ro-min"></div>${stackChart(wd)}<div class="tiny muted">Kalenderwochen – tippe auf eine Woche für Details.</div></div>`;
   html += `<div class="card chartcard"><b>Lauf-Kilometer pro Woche</b><div class="readout" id="ro-km"></div>${kmChart(wd)}<div class="tiny muted">Kalenderwochen – tippe auf eine Woche für Details.</div></div>`;
   html += `<h2>Abzeichen <span class="muted small">${BADGES.filter(b => S.badges[b.id]).length} von ${BADGES.length}</span></h2><div class="badges">${BADGES.map(b => `<button class="badge ${S.badges[b.id] ? '' : 'locked'}" data-act="badge" data-id="${b.id}"><span class="e">${b.icon}</span><span>${esc(b.name)}</span></button>`).join('')}</div>`;
@@ -1744,7 +1752,7 @@ function logRow(l) {
   const i = alt ? `<span class="emo">${l.icon || '✨'}</span>` : l.type === 'run' ? IC.run : l.type === 'nacken' ? IC.neck : IC.kraft;
   const bonus = alt && !(l.planItem && S.items[l.planItem] && S.items[l.planItem].log === l.id);
   const val = l.type === 'run' && l.distanceM ? `${fmtKm(l.distanceM, 1)}<small>km</small>` : `${Math.round((l.durationSec || 0) / 60)}<small>Min.</small>`;
-  return `<div class="item ${k}" data-act="open-log" data-id="${l.id}"><div class="item-ic">${i}</div><div class="item-main"><b>${esc(l.title)}${bonus ? '<span class="tag">Bonus</span>' : ''}</b><span>${fmtDate(new Date(l.date))}${FEEL[l.feel] ? ' ' + FEEL[l.feel].e : ''}</span></div><span class="item-val">${val}</span></div>`;
+  return `<div class="item ${k}" data-act="open-log" data-id="${l.id}"><div class="item-ic">${i}</div><div class="item-main"><b>${esc(l.title)}${bonus ? '<span class="tag">Bonus</span>' : ''}</b><span>${fmtDate(new Date(l.date))}${FEEL[l.feel] ? ' ' + FEEL[l.feel].e : ''}${l.hr ? ` Puls ${l.hr.avg}` : ''}</span></div><span class="item-val">${val}</span></div>`;
 }
 function historyList() {
   if (!S.logs.length) return `<p class="muted">Noch keine Einheiten – dein erster Eintrag erscheint hier.</p>`;
@@ -1802,6 +1810,7 @@ VIEWS.log = function viewLog({ id }) {
   if (isRun && l.hasTrack) html += `<div class="card route" id="route"><div class="muted small">Strecke wird geladen …</div></div>`;
   if (isRun && l.splits && l.splits.length) html += `<h2>Kilometerzeiten</h2><div class="card">${splitRows(l.splits)}</div>`;
   if (isRun && l.maxContSec) html += `<p class="small muted">Längster Abschnitt ohne Gehpause: ${fmtMin(l.maxContSec)}</p>`;
+  html += hrSection(l);
   if (l.sets && l.sets.length) {
     const ps = l.sets.filter(x => x.id === 'push'), rs = l.sets.filter(x => x.id === 'row');
     html += `<h2>Sätze</h2>${ps.length ? `<div class="li"><b>${esc(PUSH_LEVELS[ps[0].lvl].name)}</b><br><span class="muted">${ps.map(x => x.reps).join(', ')} Wiederholungen, Ziel ${ps[0].lo}–${ps[0].hi}</span></div>` : ''}${rs.length ? `<div class="li"><b>Einarmiges Rudern</b><br><span class="muted">${rs.map(x => x.reps).join(', ')} Wiederholungen je Seite</span></div>` : ''}`;
@@ -1812,6 +1821,367 @@ VIEWS.log = function viewLog({ id }) {
   if (l.feel || l.note) html += `<div class="card">${FEEL[l.feel] ? `<b>${FEEL[l.feel].e} ${FEEL[l.feel].t}</b>` : ''}${l.note ? `<p class="muted" style="margin:6px 0 0">${esc(l.note)}</p>` : ''}</div>`;
   html += `<button class="btn ghost danger" style="margin-top:18px" data-act="del-log" data-id="${l.id}">${IC.trash} Eintrag löschen</button>`;
   return html;
+};
+
+/* ------------------------------------------------------------------ */
+/* Withings-Uhr: Werte einlesen und zuordnen                           */
+/* ------------------------------------------------------------------ */
+// Weg der Werte: Uhr > Withings-App > Apple Health > Kurzbefehl > Zwischenablage > App.
+// Text aus dem Kurzbefehl: alle Pulswerte untereinander, danach alle Zeitpunkte. Ebenfalls möglich: Wert und Zeitpunkt je Zeile.
+// Zusätzlich Schlaf: Zeilen SCHLAFART, SCHLAFVON und SCHLAFBIS, darunter jeweils die Liste.
+const CUT = 'Puls holen', MINUTE = 60e3;
+const WATCH = { res: null };
+const OUT = { open: url => { location.href = url; } }; // andere App öffnen
+const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+const median = a => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+const MONTH_KEY = { jan: 0, feb: 1, mär: 2, mar: 2, apr: 3, mai: 4, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, okt: 9, oct: 9, nov: 10, dez: 11, dec: 11 };
+// Zeitpunkt in einer Zeile: ISO oder wie das iPhone ihn auf Deutsch schreibt („22.12.2026, 17:31“, „22. Dez. 2026 um 17:31“). Ergebnis: [Zeit, Fundstelle]
+function stampIn(s) {
+  let m = /(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)(?::\d\d(?:[.,]\d+)?)?(Z|[+-]\d\d:?\d\d)?/.exec(s);
+  if (m) return [m[6] ? Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00${m[6].replace(/^([+-]\d\d):?(\d\d)$/, '$1:$2')}`) : +new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]), m[0]];
+  m = /(\d{1,2})\.\s?(?:(\d{1,2})\.|([A-Za-zä]{3,9})\.?)\s?(\d{4}|\d\d)\D{1,6}(\d{1,2}):(\d\d)(?::\d\d)?\s?([AP]M)?/i.exec(s);
+  if (!m) return null;
+  const mo = m[2] ? m[2] - 1 : MONTH_KEY[m[3].slice(0, 3).toLowerCase()], h = m[7] ? (+m[5] % 12) + (/p/i.test(m[7]) ? 12 : 0) : +m[5];
+  return mo == null ? null : [+new Date(m[4].length === 2 ? 2000 + +m[4] : +m[4], mo, +m[1], h, +m[6]), m[0]];
+}
+// Alle Zeitpunkte und alle übrigen Zahlen der Zeilen, jeweils der Reihe nach
+function tokens(lines) {
+  const times = [], vals = [];
+  for (let l of lines) {
+    let rest = ''; for (let t; (t = stampIn(l));) { const i = l.indexOf(t[1]); rest += l.slice(0, i) + ' '; times.push(t[0]); l = l.slice(i + t[1].length); }
+    for (const m of (rest + l).matchAll(/\d+(?:[.,]\d+)?/g)) vals.push(parseFloat(m[0].replace(',', '.')));
+  }
+  return { times, vals };
+}
+function readWatch(text) {
+  const lines = String(text || '').replace(/[\u00a0\u2009\u202f]/g, ' ').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const sec = { PULS: [], ZEIT: [], SCHLAFART: [], SCHLAFVON: [], SCHLAFBIS: [] }, fail = (err, more) => ({ err, more, lines });
+  let cur = 'PULS';
+  for (const l of lines) {
+    const k = l.toUpperCase().replace(/[^A-Z]/g, '');
+    if (sec[k] && !/\d/.test(l)) cur = k; else if (!/^(LAEUFT|ENDE)\b/i.test(l)) sec[cur].push(l);
+  }
+  const { times, vals } = tokens([...sec.PULS, ...sec.ZEIT]);
+  if (!vals.length && !times.length) return fail(lines.length > 3 && cur === 'PULS' ? 'fremd' : 'leer');
+  if (!times.length || !vals.length) return fail('fremd');
+  if (vals.length !== times.length) return fail('anzahl', [vals.length, times.length]);
+  const now = Date.now(); let raw = vals.map((v, i) => [times[i], v]).filter(([t]) => t > now - 62 * 864e5 && t < now + 10 * MINUTE);
+  if (raw.length && median(raw.map(x => x[1])) < 5) raw = raw.map(([t, v]) => [t, v * 60]); // Schläge pro Sekunde
+  const by = new Map(); // Mittel je Minute, egal wie dicht die Werte kommen
+  for (const [t, v] of raw) if (v >= 30 && v <= 235) { const k = Math.floor(t / MINUTE) * MINUTE, x = by.get(k) || [0, 0]; by.set(k, [x[0] + v, x[1] + 1]); }
+  if (!by.size) return fail('fremd');
+  const A = tokens(sec.SCHLAFVON).times, B = tokens(sec.SCHLAFBIS).times, K = sec.SCHLAFART.join('\n').split(/\n|, /);
+  const sleep = A.length !== B.length ? [] : A.map((a, i) => [a, B[i], K.length === A.length ? K[i] : ''])
+    .filter(([a, b, k]) => b > a && b - a < 16 * 36e5 && !/wach|awake|bett|bed|^[02]$/i.test(k)).sort((x, y) => x[0] - y[0]);
+  return { P: [...by].map(([t, [s, n]]) => [t, s / n]).sort((a, b) => a[0] - b[0]), sleep, count: raw.length };
+}
+// Im Trainingsmodus kommt in (fast) jeder Minute ein Wert, sonst misst die Uhr nur etwa alle 10 Minuten
+function denseBlocks(P) {
+  const out = [];
+  for (const [t, v] of P) { const b = out[out.length - 1]; if (b && t - b.b <= 3 * MINUTE) { b.b = t; b.p.push([t, v]); } else out.push({ a: t, b: t, p: [[t, v]] }); }
+  return out.map(b => ({ ...b, min: Math.round((b.b - b.a) / MINUTE) + 1 })).filter(b => b.min >= 8 && b.p.length >= b.min * 0.6);
+}
+// Nächte: Ruhepuls = Mittel des ruhigsten Drittels zwischen 0 und 6 Uhr, Schlaf = Minuten ohne Wachzeiten
+function nightsOf(P, sleep) {
+  const N = {}, by = {}, S1 = {};
+  for (const [t, v] of P) { const d = new Date(t); if (d.getHours() < 6) (by[ymd(d)] = by[ymd(d)] || []).push(v); }
+  for (const [k, vs] of Object.entries(by)) if (vs.length >= 12) N[k] = { r: Math.round(mean([...vs].sort((a, b) => a - b).slice(0, Math.ceil(vs.length / 3)))), n: vs.length };
+  for (const [a, b] of sleep) {
+    const d = new Date(b), k = ymd(d); if (d.getHours() >= 15 || a < +addDays(day0(d), -1) + 18 * 36e5) continue; // Mittagsschlaf zählt nicht
+    const x = S1[k] || (S1[k] = { s: 0, end: 0 }); x.s += Math.max(0, b - Math.max(a, x.end)); x.end = Math.max(x.end, b);
+  }
+  for (const [k, x] of Object.entries(S1)) if (x.s >= 60 * MINUTE) (N[k] = N[k] || {}).s = Math.round(x.s / MINUTE);
+  return N;
+}
+const isTimed = l => !!l.timed || (!l.manual && l.type !== 'alt'); // genaue Uhrzeit bekannt
+const spanOf = l => (l.elapsedSec || l.durationSec || 0) * 1000;
+// Text auswerten und den Einheiten zuordnen; gespeichert wird erst in applyWatch()
+function digestWatch(text) {
+  const R = readWatch(text); if (R.err) return R;
+  const P = R.P, lo = P[0][0], hi = P[P.length - 1][0] + MINUTE, blocks = denseBlocks(P), used = new Set();
+  Object.assign(R, { from: lo, to: hi, hits: [], miss: [], late: [], done: 0 });
+  const logs = S.logs.filter(l => +new Date(l.date) + spanOf(l) > lo - 864e5 && +new Date(l.date) < Date.now()).sort((a, b) => a.date.localeCompare(b.date));
+  for (const l of logs.filter(isTimed)) {
+    const a = +new Date(l.date), b = a + spanOf(l), p = P.filter(([t]) => t + MINUTE / 2 >= a && t + MINUTE / 2 < b);
+    if (b < lo || b - a < 3 * MINUTE) continue;
+    blocks.forEach((x, i) => { if (Math.min(b, x.b + MINUTE) - Math.max(a, x.a) >= 0.5 * Math.min(b - a, x.min * MINUTE)) used.add(i); });
+    if (p.length >= 3 && p.length * MINUTE >= (b - a) * 0.5) { if (!l.hr || l.hr.pts.length < p.length) R.hits.push({ l, a, p }); else R.done++; }
+    else if (!l.hr && b > S.watch.until && (l.type === 'run' || l.type === 'alt')) (b > hi + 2 * MINUTE ? R.late : R.miss).push(l);
+  }
+  // Nachgetragenes ohne genaue Uhrzeit: der Trainingsblock desselben Tages mit der ähnlichsten Dauer
+  for (const l of logs.filter(l => !isTimed(l) && !l.hr)) {
+    const s = l.durationSec || 0, c = blocks.map((x, i) => ({ x, i, d: Math.abs(x.min * 60 - s) / Math.max(x.min * 60, s) }))
+      .filter(y => !used.has(y.i) && y.d <= 0.5 && sameDay(new Date(y.x.a), new Date(l.date))).sort((p, q) => p.d - q.d)[0];
+    if (c) { used.add(c.i); R.hits.push({ l, a: c.x.a, p: c.x.p, moved: true }); }
+  }
+  R.extra = blocks.filter((x, i) => !used.has(i) && x.min >= 10 && mean(x.p.map(y => y[1])) >= (new Date(x.a).getHours() >= 5 ? 80 : 100)).map(x => sessionOf(x));
+  R.extra = R.extra.filter(x => !Object.keys(S.watch.skip).some(k => nearby(+k, x.a)));
+  R.nights = nightsOf(P, R.sleep);
+  R.peak = Math.max(0, ...[...R.hits, ...blocks].map(h => peakOf(h.p)));
+  return R;
+}
+const nearby = (a, b) => Math.abs(a - b) < 10 * MINUTE;
+const sessionOf = x => { const v = x.p.map(y => y[1]); return { a: x.a, min: x.min, avg: Math.round(mean(v)), max: Math.round(Math.max(...v)), pts: x.p.map(([t, y]) => [Math.round((t - x.a) / MINUTE), Math.round(y)]) }; };
+// höchster Puls, der mindestens zwei Minuten anhielt (einzelne Ausreißer zählen nicht)
+function peakOf(p) { let m = 0; for (let i = 1; i < p.length; i++) if (p[i][0] - p[i - 1][0] <= MINUTE) m = Math.max(m, Math.min(p[i][1], p[i - 1][1])); return Math.round(m); }
+
+// Trainingssekunde zu einer Sekunde seit dem Start (Pausen abgezogen), in einer Pause null – und zurück
+function activeAt(l, sec) { let off = 0; for (const [t, d] of l.breaks || []) { if (sec < t + off) break; if (sec < t + off + d) return null; off += d; } return sec - off; }
+const wallAt = (l, t) => t + (l.breaks || []).reduce((a, [x, d]) => a + (x < t ? d : 0), 0);
+// Pulsverlauf einer Einheit: Minuten seit dem Start, Mittel, höchster Minutenwert; bei Läufen dazu der Laufteil
+async function hrOf(l, a, p) {
+  const pts = p.map(([t, v]) => [Math.max(0, Math.floor((t + MINUTE / 2 - a) / MINUTE)), Math.round(v)]), v = pts.map(x => x[1]);
+  return { pts, avg: Math.round(mean(v)), max: Math.max(...v), at: new Date().toISOString(), ...(l.type === 'run' && !l.test ? await runPart(l, pts) : {}) };
+}
+// Der Puls hinkt nach: Es zählen nur Laufabschnitte ab 5 Minuten, jeweils ohne die ersten 2. Bei kurzen Intervallen der ganze Block mit Gehpausen
+async function runPart(l, pts) {
+  const segs = l.code ? parseRun(l.code) : [{ k: 'run', s: 1e6 }], act = m => activeAt(l, m * 60 + 30);
+  let use = pts.filter(([m]) => { const t = act(m); if (t == null) return false; const i = segInfo(segs, t), s = segs[i.idx]; return !!s && s.k !== 'walk' && s.s >= 300 && t - i.start >= 120; });
+  if (use.length >= 3) {
+    const v = await speedIn(l, use.map(([m]) => act(m) - 30));
+    return { run: Math.round(mean(use.map(x => x[1]))), n: use.length, ...(v ? { v } : {}) };
+  }
+  let acc = 0, t0 = null, t1 = 0; for (const s of segs) { if (s.k !== 'walk') { if (t0 == null) t0 = acc + 60; t1 = acc + s.s; } acc += s.s; }
+  use = pts.filter(([m]) => { const t = act(m); return t != null && t0 != null && t >= t0 && t < t1; });
+  return use.length >= 3 ? { run: Math.round(mean(use.map(x => x[1]))), mix: true } : {};
+}
+// Tempo in diesen Trainingsminuten nach der GPS-Strecke, in Metern pro Minute
+async function speedIn(l, starts) {
+  if (!l.hasTrack) return 0;
+  let tr = null; try { tr = await Store.get('track:' + l.id); } catch (e) { return 0; }
+  const T = [], D = []; let d = 0, last = null;
+  for (const p of tr || []) { if (!p) { last = null; continue; } const q = { lat: p[0], lon: p[1] }; if (last) d += dist(last, q); T.push(p[2]); D.push(d); last = q; }
+  const at = t => { if (T.length < 5 || t < T[0] || t > T[T.length - 1]) return null; let i = 1; while (T[i] < t) i++; return D[i - 1] + (D[i] - D[i - 1]) * (t - T[i - 1]) / Math.max(1, T[i] - T[i - 1]); };
+  let m = 0, n = 0; for (const t of starts) { const x = at(t), y = at(t + 60); if (x != null && y != null) { m += y - x; n++; } }
+  return n >= 3 && m / n >= 60 ? Math.round(m / n * 10) / 10 : 0;
+}
+
+/* Puls bewerten */
+// Bereiche als Anteil zwischen Ruhepuls und Maximalpuls (Pulsreserve)
+const ZONES = [['Ganz locker', 0.6], ['Locker', 0.7], ['Mittel', 0.8], ['Hart', 0.9], ['Maximal', 9]];
+// Ruhepuls: Median der letzten 4 Wochen vor dem Tag; 0, wenn weniger als min Nächte da sind
+function restBase(before = ymd(addDays(new Date(), 1)), min = 1) {
+  const from = ymd(addDays(parseYmd(before), -29)), v = Object.entries(S.watch.days).filter(([k, d]) => d.r && k < before && k >= from).map(x => x[1].r);
+  return v.length >= min ? median(v) : 0;
+}
+const maxGuess = () => (S.profile.birthYear ? Math.round(208 - 0.7 * (new Date().getFullYear() - S.profile.birthYear)) : 0); // Faustformel nach Tanaka 2001
+function hrScale() {
+  const est = maxGuess(), max = S.profile.hrMax || (est ? Math.max(est, Math.min(est + 15, S.watch.maxSeen || 0)) : 0); if (!max) return null;
+  const base = restBase(), rest = base || 60;
+  return { max, rest, guess: !base, at: f => Math.round(rest + f * (max - rest)), of: v => (v - rest) / (max - rest) };
+}
+const isEasyRun = l => l.type === 'run' && !!l.hr && !!l.hr.run && !(l.code && parseRun(l.code).some(s => s.k === 'fast'));
+// Ein lockerer Lauf ab 80 % der Pulsreserve war in Wahrheit anstrengend
+function hrHigh(l) { const z = S.profile && S.profile.hrAdapt && isEasyRun(l) ? hrScale() : null; return !!z && z.of(l.hr.run) >= 0.8; }
+// Der Puls kommt erst nach dem Speichern: Wurde der Plan wegen „Zu leicht“ schwerer, obwohl der Puls hoch war, entfällt die Steigerung wieder
+function hrRecheck(l) {
+  if (l.feel !== 5 || (l.result || 'all') !== 'all' || !l.planItem || !S.profile.adapt || !hrHigh(l) || S.logs.some(x => x.type === 'run' && x.date > l.date)) return null;
+  const c = S.changes[S.changes.length - 1], own = S.changes.some(x => x.log === l.id); let back = !!c && c.log === l.id && canUndo();
+  if (back) undoChange();
+  else if (own) { // seither kam eine andere Anpassung dazu: nur die Verlängerung des nächsten Laufs entfernen
+    const id = Object.keys(S.plan.tweaks || {}).find(k => S.plan.tweaks[k].why === LONGER && !S.items[k]);
+    if (id) { delete S.plan.tweaks[id]; touchPlan(); back = true; }
+  }
+  S.meta.runEasy = 0; if (own && !back) return null;
+  const why = 'Der Lauf fühlte sich leicht an, dein Puls war aber hoch.', plan = [back ? 'Die Steigerung ist zurückgenommen. Der nächste Lauf bleibt wie geplant.' : 'Der nächste Lauf wird deshalb nicht schwerer.'];
+  if (back) recordChange('run', why, plan);
+  return { why, plan, change: null };
+}
+const intOf = avg => { const z = hrScale(), f = z ? z.of(avg) : (avg - 60) / 125; return f < 0.5 ? 1 : f < 0.7 ? 2 : 3; };
+
+/* Übernehmen */
+async function applyWatch() {
+  const R = WATCH.res, W = S.watch; if (!R || R.err || R.busy) return;
+  R.busy = true; const fresh = [];
+  for (const h of R.hits) {
+    if (!h.l.hr) fresh.push(h.l);
+    if (h.moved) { h.l.date = new Date(h.a).toISOString(); h.l.timed = true; }
+    h.l.hr = await hrOf(h.l, h.a, h.p);
+  }
+  for (const [k, n] of Object.entries(R.nights)) {
+    const o = W.days[k] || (W.days[k] = {});
+    if (n.r && n.n >= (o.n || 0)) { o.r = n.r; o.n = n.n; }
+    if (n.s && n.s >= (o.s || 0)) o.s = n.s;
+  }
+  for (const k of Object.keys(W.days).sort().slice(0, -120)) delete W.days[k];
+  for (const k of Object.keys(W.skip)) if (+k < Date.now() - 60 * 864e5) delete W.skip[k];
+  W.open = [...W.open.filter(o => !R.extra.some(x => nearby(o.a, x.a)) && !R.hits.some(h => nearby(o.a, h.a))), ...R.extra].filter(o => o.a > Date.now() - 14 * 864e5).sort((a, b) => b.a - a.a).slice(0, 8);
+  W.maxSeen = Math.max(W.maxSeen || 0, R.peak); W.on = true; W.last = new Date().toISOString(); W.until = Math.max(W.until || 0, R.to); WATCH.res = null;
+  let prog = null; for (const l of fresh) prog = hrRecheck(l) || prog;
+  await saveNow();
+  NAV = { tab: 'more', stack: [{ view: 'watch', params: {} }] };
+  const one = fresh.filter(l => l.type === 'run').pop() || fresh[fresh.length - 1];
+  if (one) go('log', { id: one.id }); else { render(); window.scrollTo(0, 0); }
+  if (prog) openModal(`<h3>Plan bleibt, wie er war</h3><p class="muted">${esc(prog.why)}</p>${prog.plan.map(x => `<div class="li">${esc(x)}</div>`).join('')}<div class="modal-btns"><button class="btn primary" data-act="modal-close">Alles klar</button></div>`);
+  else toast(fresh.length ? `Puls für ${fresh.length === 1 ? 'eine Einheit' : fresh.length + ' Einheiten'} übernommen.` : 'Werte übernommen.');
+}
+// Von der Uhr erkannte Einheit an einen neuen Eintrag hängen: genaue Uhrzeit und Puls
+async function takeSession(log, a) {
+  const o = a && S.watch.open.find(x => x.a === a); if (!o || !sameDay(new Date(o.a), new Date(log.date))) return;
+  log.date = new Date(o.a).toISOString(); log.timed = true;
+  log.hr = await hrOf(log, o.a, o.pts.map(([m, v]) => [o.a + m * MINUTE, v]));
+  S.watch.open = S.watch.open.filter(x => x !== o);
+}
+// Zurück aus dem Kurzbefehl: gleich das Einfügen anbieten
+function watchBack() {
+  let t = 0; try { t = +localStorage.getItem('watchWait') || 0; localStorage.removeItem('watchWait'); } catch (e) { /* egal */ }
+  if (t && Date.now() - t < 15 * MINUTE && S.plan && !FULL.has(current().view) && !_modal) pasteDialog();
+}
+function pasteDialog(byHand) {
+  openModal(`<h3>Werte einfügen</h3>${byHand ? '<p class="muted">Halte das Feld kurz gedrückt und tippe auf „Einsetzen“.</p><textarea class="input" id="w-text" rows="4" aria-label="Werte aus dem Kurzbefehl"></textarea><div class="modal-btns"><button class="btn primary big" data-act="w-text">Weiter</button>'
+    : `<p class="muted">Tippe auf „Einfügen“ und bestätige mit „Einsetzen“.</p><div class="modal-btns"><button class="btn primary big" data-act="w-paste">${IC.download} Einfügen</button><button class="btn ghost" data-act="w-hand">Von Hand einfügen</button>`}<button class="btn ghost" data-act="modal-close">Später</button></div>`);
+}
+function takeText(t) { closeModal(true); WATCH.res = digestWatch(t); (current().view === 'watchReview' ? replace : go)('watchReview'); }
+
+/* Ansichten */
+const sessionRow = (o, btn) => { const d = new Date(o.a); return `<div class="item k-alt" ${btn ? `data-act="w-open" data-a="${o.a}"` : 'style="cursor:default"'}><div class="item-ic">${IC.watch}</div><div class="item-main"><b>${fmtDate(d)}, ${fmtClock(d)} Uhr</b><span>${o.min} Min., Puls Ø ${o.avg}, max. ${o.max}</span></div>${btn ? `<button class="btn small primary" data-act="w-open" data-a="${o.a}">Eintragen</button>` : ''}</div>`; };
+function openSessions() { const L = S.watch.open.filter(o => o.a > Date.now() - 8 * 864e5).slice(0, 3); return L.length ? `<h2>Von der Uhr, noch offen</h2>${L.map(o => sessionRow(o, true)).join('')}` : ''; }
+const watchHint = () => (S.watch.on ? `<div class="card small muted" style="display:flex;gap:10px">${IC.watch}<span>Starte jetzt auch auf der Uhr das Training. Nur dann misst sie den Puls durchgehend.</span></div>` : '');
+function watchMore() {
+  const d = S.watch.last ? new Date(S.watch.last) : null;
+  return `<h2>Withings-Uhr</h2><div class="card"><p class="small muted">${d ? `Zuletzt geholt: ${fmtDate(d)}, ${fmtClock(d)} Uhr.` : 'Hol dir Puls und Schlaf von deiner Uhr in die App.'}</p><button class="btn ${d ? 'ghost' : 'primary'}" data-act="watch">${IC.watch} ${d ? 'Uhr und Puls' : 'Uhr verbinden'}</button></div>`;
+}
+// Nach dem Training: an die Werte der Uhr erinnern
+function fetchCard() {
+  const W = S.watch, l = !W.on ? null : S.logs.filter(x => (x.type === 'run' || x.type === 'alt') && !x.manual && !x.hr && Date.now() - new Date(x.date) < 36 * 36e5 && +new Date(x.date) + spanOf(x) > W.until && !S.meta.dismissed['w' + x.id]).sort((a, b) => a.date.localeCompare(b.date)).pop();
+  return l ? `<div class="card sug">${IC.watch}<div><b>Puls vom ${l.type === 'run' ? 'Lauf' : 'Training'} holen</b><p class="small muted" style="margin:4px 0 10px">Gleiche zuerst die Withings-App ab, dann geht es hier weiter.</p><div class="row"><button class="btn small primary" data-act="w-fetch">Werte holen</button><button class="btn small ghost" data-act="dismiss" data-key="w${l.id}">Nicht jetzt</button></div></div></div>` : '';
+}
+// Tagesform nach der letzten Nacht: immer nur ein Vorschlag
+function formCard(todays) {
+  const k = ymd(new Date()), it = todays.find(i => !itemStatus(i)), d = S.watch.on ? S.watch.days[k] : null;
+  if (!it || !d || it.light || S.meta.dismissed['form' + k]) return '';
+  const base = restBase(k, 5), high = !!base && d.r - base >= 7, short = d.s != null && d.s < 300;
+  if (!high && !short) return '';
+  const can = it.kind === 'run' ? !isGoalRun(it) : !it.deload;
+  const t = high ? `Dein Ruhepuls lag letzte Nacht bei ${d.r}, sonst bei ${base}. Das kann an Müdigkeit, Stress oder einem Infekt liegen. Fühlst du dich krank, mach lieber Pause.` : `Du hast nur ${fmtMin(d.s * 60)} geschlafen. Eine kürzere Einheit reicht heute.`;
+  return `<div class="card sug">${IC.heart}<div><b>${can ? 'Heute lieber leichter?' : 'Achte heute auf dich'}</b><p class="small muted" style="margin:4px 0 10px">${t}</p><div class="row">${can ? '<button class="btn small primary" data-act="form-light">Leichter machen</button>' : ''}<button class="btn small ghost" data-act="dismiss" data-key="form${k}">${can ? 'Passt so' : 'Alles klar'}</button></div></div></div>`;
+}
+const SETUP = `<ol class="wsteps">
+  <li><b>Withings mit Apple Health verbinden</b><p>Withings-App: Profil, Zahnrad, <b>„Gesundheitsdaten in Apple Health exportieren“</b>. Zweimal „Weiter“, dann <b>Herzfrequenz</b>, Schlaf und zwei weitere Werte einschalten, „Zulassen“.</p><p class="small muted">Zur Kontrolle: In der Health-App stehen unter Herzfrequenz jetzt Werte von Withings.</p></li>
+  <li><b>Kurzbefehl „${CUT}“ bauen</b><p>App „Kurzbefehle“, <b>+</b>, oben als Namen genau <b>${CUT}</b> eintragen. Dann drei Aktionen:</p>
+    <div class="li"><b>Health-Messungen suchen</b><br><span class="small muted">Typ: Herzfrequenz. Startdatum: in den letzten 7 Tagen. Gruppieren nach: Minute.</span></div>
+    <div class="li"><b>Text</b><br><span class="small muted">Zwei Zeilen, in jeder die Variable „Health-Messungen“. Tippe sie an und wähle oben „Wert“, unten „Startdatum“:</span><div class="wtext"><span>Health-Messungen: Wert</span><br><span>Health-Messungen: Startdatum</span></div></div>
+    <div class="li"><b>In die Zwischenablage kopieren</b></div></li>
+  <li><b>Ausprobieren</b><p>Tippe hier auf „Werte holen“. Beim ersten Mal fragt das iPhone nach dem Zugriff auf die Herzfrequenz: erlauben, 30 Tage reichen. Danach zurück zu „Läuft.“ und „Einfügen“.</p></li></ol>`;
+const TROUBLE = [
+  ['Es kommen keine Werte an', 'Steht der Puls in der Health-App? Wenn nein, fehlt die Weitergabe in der Withings-App (Schritt 1). Wenn ja: iPhone-Einstellungen, Apps, Health, Datenzugriff & Geräte, Kurzbefehle und dort Herzfrequenz einschalten.'],
+  ['Das letzte Training fehlt noch', 'Gleiche ab: Withings-App öffnen, kurz zur Health-App wechseln, zurück und auf der Startseite nach unten ziehen. Dann noch einmal „Werte holen“.'],
+  ['Zu wenig Werte beim Training', 'Starte vor dem Training auf der Uhr den Trainingsmodus. Sonst misst sie nur etwa alle 10 Minuten. Stehen in der Health-App mehr Werte als hier, lass im Kurzbefehl das Gruppieren weg und hol nur die letzten 2 Tage.'],
+  ['Der Kurzbefehl meldet zu viele Daten', 'iPhone-Einstellungen, Apps, Kurzbefehle, Erweitert: „Teilen großer Datenmengen erlauben“ einschalten.'],
+  ['Danach von selbst zurück zu „Läuft.“', 'Häng im Kurzbefehl als letzte Aktion „URLs öffnen“ an und wähle als URL die „Kurzbefehleingabe“. Ohne sie tippst du oben links auf „Läuft.“.'],
+  ['Auch den Schlaf holen', `Häng drei Aktionen an: „Health-Messungen suchen“ (Typ: Schlaf, letzte 7 Tage), „Text“ und „In die Zwischenablage kopieren“. In diesen Text kommt untereinander:<span class="wtext" style="display:block"><span>Text</span><br>SCHLAFART<br><span>Health-Messungen: Wert</span><br>SCHLAFVON<br><span>Health-Messungen: Startdatum</span><br>SCHLAFBIS<br><span>Health-Messungen: Enddatum</span></span>Oben steht der Text mit dem Puls, darunter der Schlaf.`],
+];
+VIEWS.watch = function viewWatch() {
+  const W = S.watch, P = S.profile, d = W.last ? new Date(W.last) : null, z = hrScale(), k = ymd(new Date()), n = W.days[k], base = restBase(k);
+  const fetch = `<button class="btn primary big" data-act="w-fetch">${IC.watch} Werte holen</button><button class="linkbtn" data-act="w-ask">${IC.download} Aus der Zwischenablage einfügen</button>`;
+  const field = (key, label, v, ph) => `<label class="field"><span>${label}</span><input type="number" inputmode="numeric" class="input" value="${v || ''}" placeholder="${ph}" data-change="w-num" data-key="${key}"></label>`;
+  let h = topbar('Withings-Uhr');
+  if (!d) h += `<p class="muted">Deine Uhr misst Puls und Schlaf. Über Apple Health und einen Kurzbefehl kommen die Werte in die App. Sie bleiben auf deinem iPhone.</p><h2>Einmal einrichten</h2>${SETUP}<div class="card">${fetch}</div>`;
+  else h += `<div class="card"><b>Zuletzt geholt: ${fmtDate(d)}, ${fmtClock(d)} Uhr</b><p class="small muted" style="margin:4px 0 14px">Vorher abgleichen: Withings-App öffnen, kurz zur Health-App wechseln, zurück und auf der Startseite nach unten ziehen.</p>${fetch}</div>`
+    + openSessions() + (n && n.r ? `<h2>Letzte Nacht</h2><div class="statnums">${n.s ? tile2('Ruhepuls', `${n.r}${base ? `<small>sonst ${base}</small>` : ''}`) + tile2('Schlaf', `${Math.floor(n.s / 60)}:${pad2(n.s % 60)}<small>Std.</small>`) : tile2('Ruhepuls', n.r) + tile2('Sonst üblich', base || '–')}</div>` : '');
+  h += `<h2>Pulsbereiche</h2><div class="card">${field('birthYear', 'Geburtsjahr', P.birthYear, 'z. B. 1985')}${field('hrMax', 'Maximalpuls (nur falls gemessen)', P.hrMax, maxGuess() ? `geschätzt ${maxGuess()}` : 'sonst leer lassen')}
+    ${z ? `<div class="zlist">${ZONES.map(([name], i) => `<div><i style="background:var(--z${i + 1})"></i><span>${name}</span><b>${zoneSpan(z, i)}</b></div>`).join('')}</div><p class="small muted" style="margin:10px 0 0">Geschätzt aus Maximalpuls ${z.max} und Ruhepuls ${z.rest}${z.guess ? ' (Annahme, bis Nachtwerte da sind)' : ''}. Nimmst du Medikamente, die den Puls senken, passen die Bereiche nicht.</p>` : '<p class="small muted" style="margin:10px 0 0">Aus dem Geburtsjahr schätzt die App deine Belastungsbereiche.</p>'}
+    ${toggleRow('hrAdapt', 'Puls beim Anpassen beachten', 'Ein lockerer Lauf mit hohem Puls macht den nächsten nicht schwerer', P.hrAdapt)}</div>`;
+  if (d) h += `<h2>Einrichtung</h2><details class="help"><summary><b>Schritte noch einmal ansehen</b>${IC.next}</summary>${SETUP}</details>`; else h += '<h2>Fragen und Extras</h2>';
+  h += TROUBLE.map(([t, b]) => `<details class="help"><summary><b>${t}</b>${IC.next}</summary><div class="small">${b}</div></details>`).join('');
+  h += `<h2>Versuch: Vibration</h2><div class="card">${toggleRow('buzz', 'Mitteilung bei jedem Laufabschnitt', 'Zeigt die Uhr sie an, vibriert sie beim Wechsel', P.buzz)}<p class="small muted">Dafür in der Withings-App unter Geräte, ScanWatch die Mitteilungen von „Läuft.“ einschalten. Ob die Uhr mitmacht, ist noch offen.</p><button class="btn small ghost" data-act="buzz-test">Jetzt testen</button></div>`;
+  if (W.on) h += `<button class="btn ghost" style="margin-top:22px" data-act="w-off">Uhr nicht mehr nutzen</button>`;
+  return h;
+};
+const zoneSpan = (z, i) => (i === 0 ? `bis ${z.at(ZONES[0][1]) - 1}` : i === ZONES.length - 1 ? `ab ${z.at(ZONES[i - 1][1])}` : `${z.at(ZONES[i - 1][1])}–${z.at(ZONES[i][1]) - 1}`);
+const WATCH_ERR = {
+  leer: ['Es kam nichts an', `Entweder lief der Kurzbefehl „${CUT}“ noch nicht, oder er hat keinen Puls gefunden.`],
+  fremd: ['Das sind keine Pulswerte', `In der Zwischenablage liegt etwas anderes. Starte „${CUT}“ und füge direkt danach ein.`],
+  anzahl: ['Werte und Zeiten passen nicht zusammen', 'Wähle im Kurzbefehl in beiden Zeilen dieselbe Variable „Health-Messungen“, einmal als „Wert“ und einmal als „Startdatum“.'],
+};
+VIEWS.watchReview = function viewWatchReview() {
+  const R = WATCH.res; if (!R) return topbar('Werte von der Uhr') + `<p class="muted">Gerade liegt nichts bereit.</p><button class="btn primary" data-act="w-ask">Werte einfügen</button>`;
+  if (R.err) {
+    const [t, b] = WATCH_ERR[R.err], ex = R.lines.slice(0, 3).map(l => l.slice(0, 60));
+    return topbar('Werte von der Uhr') + `<div class="card note"><b>${t}</b><p class="small muted" style="margin:6px 0 0">${b}${R.more ? ` Angekommen sind ${R.more[0]} Werte und ${R.more[1]} Zeiten.` : ''}</p></div>${ex.length ? `<p class="small muted">So beginnt der eingefügte Text:</p><div class="wtext">${ex.map(esc).join('<br>')}</div>` : ''}
+      <div class="stack"><button class="btn primary" data-act="w-ask">Noch einmal einfügen</button><button class="btn ghost" data-act="watch">Einrichtung ansehen</button></div>`;
+  }
+  const row = (l, sub, val) => { const k = l.type === 'run' ? 'k-run' : l.type === 'nacken' ? 'k-neck' : l.type === 'alt' ? 'k-alt' : 'k-kraft', i = l.type === 'alt' ? `<span class="emo">${l.icon || '✨'}</span>` : l.type === 'run' ? IC.run : l.type === 'nacken' ? IC.neck : IC.kraft; return `<div class="item flat ${k}"><div class="item-ic">${i}</div><div class="item-main"><b>${esc(l.title)}</b><span>${sub}</span></div>${val ? `<span class="item-val">${val}</span>` : ''}</div>`; };
+  const k = ymd(new Date()), n = R.nights[k], bad = [...R.late.map(l => [l, `Werte reichen nur bis ${fmtClock(new Date(R.to))} Uhr`]), ...R.miss.map(l => [l, 'Zu wenig Werte. War der Trainingsmodus an?'])];
+  const any = R.hits.length || R.extra.length || Object.keys(R.nights).length, days = Object.keys(R.nights).length;
+  return topbar('Werte von der Uhr') + `<p class="muted">${fmtNum(R.count)} Pulswerte vom ${fmtDay(new Date(R.from))} bis ${fmtDay(new Date(R.to))}, ${fmtClock(new Date(R.to))} Uhr.</p>
+    ${R.hits.length ? `<h2>Zu deinen Einheiten</h2>${R.hits.map(h => { const v = h.p.map(x => x[1]); return row(h.l, `${fmtDate(new Date(h.a))}, ${fmtClock(new Date(h.a))} Uhr, max. ${Math.round(Math.max(...v))}`, `${Math.round(mean(v))}<small>Ø Puls</small>`); }).join('')}` : ''}
+    ${R.extra.length ? `<h2>Noch nicht eingetragen</h2>${R.extra.map(o => sessionRow(o)).join('')}<p class="small muted" style="margin-top:10px">Nach dem Übernehmen kannst du ${R.extra.length > 1 ? 'sie' : 'das'} eintragen, zum Beispiel als Badminton.</p>` : ''}
+    ${bad.length ? `<h2>Ohne Puls</h2>${bad.map(([l, t]) => row(l, `${fmtDate(new Date(l.date))}: ${t}`)).join('')}${R.late.length ? '<p class="small muted" style="margin-top:10px">Gleiche die Withings-App ab und hol die Werte dann noch einmal.</p>' : ''}` : ''}
+    ${!R.hits.length && !R.extra.length && !bad.length ? `<div class="card"><b>${R.done ? 'Deine Einheiten sind schon auf dem neuesten Stand' : 'Kein Training gefunden'}</b>${R.done ? '' : '<p class="small muted" style="margin:6px 0 0">Der Weg funktioniert. Starte beim nächsten Training auf der Uhr den Trainingsmodus.</p>'}</div>` : ''}
+    ${days ? `<h2>Nächte</h2><p class="small muted">${n && n.r ? `Ruhepuls letzte Nacht ${n.r}. ` : ''}${n && n.s ? `Schlaf ${fmtMin(n.s * 60)}. ` : ''}Insgesamt ${days} ${days === 1 ? 'Nacht' : 'Nächte'} für deinen Vergleichswert.</p>` : ''}
+    ${S.profile.birthYear || S.profile.hrMax ? '' : '<div class="card"><label class="field" style="margin:0"><span>Dein Geburtsjahr, für die Belastungsbereiche</span><input type="number" inputmode="numeric" class="input" placeholder="z. B. 1985" data-change="w-num" data-key="birthYear" data-quiet="1"></label></div>'}
+    <div class="stack">${any ? `<button class="btn primary big" data-act="w-apply">${IC.check} Übernehmen</button>` : ''}<button class="btn ghost" data-act="w-drop">${any ? 'Verwerfen' : 'Zurück'}</button></div>`;
+};
+// Pulsteil in einem Eintrag: Zahlen, Verlauf, Belastungsbereiche und ein Satz dazu
+function hrSection(l) {
+  const h = l.hr;
+  if (!h) return S.watch.on && isTimed(l) && Date.now() - new Date(l.date) < 7 * 864e5 && l.type !== 'nacken' ? `<button class="btn ghost" style="margin-top:14px" data-act="w-fetch">${IC.watch} Puls von der Uhr holen</button>` : '';
+  const z = hrScale(), f = z && l.code && isEasyRun(l) ? z.of(h.run) : null, cnt = ZONES.map(() => 0);
+  if (z) h.pts.forEach(([, v]) => { cnt[ZONES.findIndex(x => z.of(v) < x[1])]++; });
+  const top = Math.max(1, ...cnt), say = f == null ? '' : f >= 0.8 ? 'Für einen lockeren Lauf war der Puls hoch. Lauf beim nächsten Mal etwas langsamer. Am Anfang ist das normal, mit dem Training sinkt er.' : f >= 0.6 ? 'Das passt zu einem lockeren Lauf.' : 'Das war sehr locker. Auch das baut Ausdauer auf.';
+  return `<h2>Puls</h2><div class="grid3" style="margin-top:0">${big('Durchschnitt', h.avg)}${big('Höchster Wert', h.max)}${h.run ? big(h.mix ? 'Im Laufteil' : 'Beim Laufen', h.run) : ''}</div>${hrChart(l, z)}
+    ${z ? `<h2>Belastung</h2>${ZONES.map(([name], i) => `<div class="split hz"><span><b>${name}</b><small>${zoneSpan(z, i)}</small></span><div class="sb"><i style="width:${Math.round(cnt[i] / top * 100)}%;background:var(--z${i + 1})"></i></div><span class="num">${cnt[i] || '–'}${cnt[i] ? ' Min.' : ''}</span></div>`).join('')}${say ? `<p class="small muted" style="margin-top:12px">${say}</p>` : ''}`
+      : `<button class="linkbtn" data-act="watch">${IC.edit} Geburtsjahr eintragen, dann siehst du deine Belastungsbereiche</button>`}`;
+}
+const HRC = { W: 340, H: 176, l: 32, r: 8, t: 20, b: 22 };
+const hrDomain = l => Math.max(l.hr.pts[l.hr.pts.length - 1][0] + 1, Math.ceil((l.elapsedSec || 0) / 60), 5);
+function hrChart(l, z) {
+  const p = l.hr.pts; if (p.length < 3) return '';
+  const C = HRC, M = hrDomain(l), vs = p.map(x => x[1]), lo = Math.floor((Math.min(...vs) - 4) / 20) * 20, hi = Math.ceil((Math.max(...vs) + 8) / 20) * 20, pw = C.W - C.l - C.r, ph = C.H - C.t - C.b;
+  const X = m => C.l + m / M * pw, Y = v => C.t + ph - (v - lo) / (hi - lo) * ph, stepY = hi - lo > 100 ? 40 : 20, stepX = [5, 10, 15, 20, 30, 60].find(s => M / s <= 6) || 60;
+  let g = '', d = '';
+  if (l.code) { let acc = 0; for (const s of parseRun(l.code)) { if (s.k !== 'walk') { const a = Math.min(M, wallAt(l, acc) / 60), b = Math.min(M, wallAt(l, acc + s.s) / 60); if (b > a) g += `<rect x="${X(a).toFixed(1)}" y="${C.t}" width="${(X(b) - X(a)).toFixed(1)}" height="${ph}" class="hband"/>`; } acc += s.s; } }
+  for (let v = lo; v <= hi; v += stepY) g += `<line x1="${C.l}" x2="${C.W - C.r}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" class="${v === lo ? 'base' : 'grid'}"/><text x="${C.l - 6}" y="${(Y(v) + 3.5).toFixed(1)}" class="ytick">${v}</text>`;
+  for (let m = 0; m <= M; m += stepX) g += `<text x="${X(m).toFixed(1)}" y="${C.H - 6}" class="xtick">${m}</text>`;
+  p.forEach(([m, v], i) => { d += `${i && m - p[i - 1][0] <= 3 ? 'L' : 'M'}${X(m + 0.5).toFixed(1)},${Y(v).toFixed(1)}`; });
+  const top = p.reduce((a, b) => (b[1] > a[1] ? b : a)), tx = X(top[0] + 0.5), hard = z && isEasyRun(l) ? z.at(0.8) : 0, left = tx > C.W / 2;
+  if (hard > lo && hard < hi) g += `<line x1="${C.l}" x2="${C.W - C.r}" y1="${Y(hard).toFixed(1)}" y2="${Y(hard).toFixed(1)}" class="thr"/><text x="${left ? C.l + 4 : C.W - C.r}" y="${(Y(hard) - 5).toFixed(1)}" class="tlabel${left ? '' : ' end'}">Hart ab ${hard}</text>`;
+  return `<div class="hrc"><div class="readout" id="hr-ro">Tippe auf die Linie für einzelne Minuten.</div><svg viewBox="0 0 ${C.W} ${C.H}" class="chart" id="hr-svg" role="img" aria-label="Pulsverlauf über ${M} Minuten: im Mittel ${l.hr.avg}, höchster Wert ${l.hr.max}">${g}<path d="${d}" class="hline"/><circle cx="${tx.toFixed(1)}" cy="${Y(top[1]).toFixed(1)}" r="4.5" class="hdot"/><text x="${clamp(tx, C.l + 14, C.W - 18).toFixed(1)}" y="${(Y(top[1]) - 9).toFixed(1)}" class="vlabel">${top[1]}</text><line id="hr-x" class="cross" y1="${C.t}" y2="${C.t + ph}" x1="0" x2="0" visibility="hidden"/><circle id="hr-d" r="5" class="hdot" visibility="hidden"/></svg><div class="tiny muted">Minuten seit dem Start${l.code ? ', hell hinterlegt: Laufabschnitte' : ''}.</div></div>`;
+}
+// Ablesen: Der nächstgelegene Minutenwert folgt dem Finger
+function bindHr(id) {
+  const svg = document.getElementById('hr-svg'), l = S.logs.find(x => x.id === id); if (!svg || !l) return;
+  const C = HRC, p = l.hr.pts, M = hrDomain(l), segs = l.code ? parseRun(l.code) : null, vs = p.map(x => x[1]), lo = Math.floor((Math.min(...vs) - 4) / 20) * 20, hi = Math.ceil((Math.max(...vs) + 8) / 20) * 20;
+  const show = e => {
+    const r = svg.getBoundingClientRect(), m = ((e.clientX - r.left) / r.width * C.W - C.l) / (C.W - C.l - C.r) * M - 0.5, q = p.reduce((a, b) => (Math.abs(b[0] - m) < Math.abs(a[0] - m) ? b : a));
+    const x = C.l + (q[0] + 0.5) / M * (C.W - C.l - C.r), y = C.H - C.b - (q[1] - lo) / (hi - lo) * (C.H - C.t - C.b), t = activeAt(l, q[0] * 60 + 30), i = segs && t != null ? segInfo(segs, t).idx : -1, X = document.getElementById('hr-x'), D = document.getElementById('hr-d');
+    X.setAttribute('x1', x); X.setAttribute('x2', x); D.setAttribute('cx', x); D.setAttribute('cy', y); [X, D].forEach(el => el.setAttribute('visibility', 'visible'));
+    setHtml('hr-ro', `<b>Puls ${q[1]}</b> in Minute ${q[0] + 1}${segs && t == null ? ', Pause' : i >= 0 && segs[i] ? ', ' + esc(segs[i].label) : ''}`);
+  };
+  svg.addEventListener('pointerdown', show); svg.addEventListener('pointermove', e => { if (e.buttons || e.pointerType === 'mouse') show(e); });
+}
+// Fortschritt: Tempo, das bei gleichem Puls herauskäme. Der Anstieg über den Ruhepuls ist etwa proportional zum Tempo
+function pulsePace() {
+  const z = hrScale(), rest = z ? z.rest : restBase() || 60, L = S.logs.filter(l => isEasyRun(l) && l.hr.v && l.hr.n >= 5 && l.hr.run > rest + 20).sort((a, b) => a.date.localeCompare(b.date));
+  if (!L.length) return null;
+  const ref = Math.round((z ? z.at(0.7) : median(L.map(l => l.hr.run))) / 5) * 5;
+  return { ref, rows: L.slice(-20).map(l => ({ id: l.id, d: new Date(l.date), hr: l.hr.run, pace: 60000 / (l.hr.v * (ref - rest) / (l.hr.run - rest)) })) };
+}
+function pulseSection() {
+  const W = S.watch, T = pulsePace(), base = restBase(), k = Object.keys(W.days).filter(x => W.days[x].r).sort().pop();
+  if (!W.on && !T) return '';
+  const a = T && T.rows[0], b = T && T.rows[T.rows.length - 1], diff = T ? Math.round(a.pace - b.pace) : 0;
+  return `<h2>Puls</h2>${k ? `<div class="statnums">${tile2('Ruhepuls zuletzt', W.days[k].r)}${tile2('Sonst üblich', base || '–')}</div>` : ''}
+    ${!T ? '<p class="small muted" style="margin-top:12px">Hier siehst du später dein Tempo bei gleichem Puls. Dafür braucht es Läufe mit Uhr, GPS und Laufabschnitten ab 5 Minuten.</p>'
+      : `<div class="card chartcard"><b>Tempo bei Puls ${T.ref}</b><div class="readout">${T.rows.length < 2 ? `<b>${fmtPace(b.pace)}</b> Min. pro km. Ab dem zweiten Lauf siehst du hier den Vergleich.` : `Erster Lauf ${fmtPace(a.pace)}, zuletzt <b>${fmtPace(b.pace)}</b> Min. pro km.${diff >= 10 ? ' Du bist bei gleichem Puls schneller geworden.' : ''}`}</div>${T.rows.length < 2 ? '' : paceChart(T.rows)}<div class="tiny muted">Umgerechnet auf gleichen Puls. Einzelne Läufe schwanken durch Wetter, Schlaf und Strecke.</div></div>`}`;
+}
+function paceChart(R) { // oben ist schneller
+  const W = 340, H = 168, l = 38, r = 12, t = 22, b = 22, pw = W - l - r, ph = H - t - b, ps = R.map(x => x.pace), step = Math.max(...ps) - Math.min(...ps) > 180 ? 60 : 30;
+  const lo = Math.floor((Math.min(...ps) - 8) / step) * step, hi = Math.ceil((Math.max(...ps) + 8) / step) * step, t0 = +R[0].d, t1 = +R[R.length - 1].d;
+  const X = d => l + 8 + (t1 > t0 ? (d - t0) / (t1 - t0) : 0.5) * (pw - 16), Y = p => t + (p - lo) / (hi - lo) * ph;
+  let g = ''; for (let p = lo; p <= hi; p += step) g += `<line x1="${l}" x2="${W - r}" y1="${Y(p).toFixed(1)}" y2="${Y(p).toFixed(1)}" class="${p === hi ? 'base' : 'grid'}"/><text x="${l - 6}" y="${(Y(p) + 3.5).toFixed(1)}" class="ytick">${fmtPace(p)}</text>`;
+  const dots = R.map((x, i) => `<circle cx="${X(+x.d).toFixed(1)}" cy="${Y(x.pace).toFixed(1)}" r="4.5" class="hdot"/><circle cx="${X(+x.d).toFixed(1)}" cy="${Y(x.pace).toFixed(1)}" r="14" class="hit" data-act="open-log" data-id="${x.id}"><title>${fmtDate(x.d)}: ${fmtPace(x.pace)}</title></circle>${i === 0 || i === R.length - 1 ? `<text x="${clamp(X(+x.d), l + 16, W - r - 12).toFixed(1)}" y="${(Y(x.pace) - 10).toFixed(1)}" class="vlabel">${fmtPace(x.pace)}</text>` : ''}`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="Tempo bei gleichem Puls: erster Lauf ${fmtPace(ps[0])}, zuletzt ${fmtPace(ps[ps.length - 1])} Minuten pro Kilometer">${g}<text x="${X(t0).toFixed(1)}" y="${H - 6}" class="xtick">${fmtDateShort(R[0].d)}</text><text x="${X(t1).toFixed(1)}" y="${H - 6}" class="xtick">${fmtDateShort(R[R.length - 1].d)}</text><path d="${R.map((x, i) => `${i ? 'L' : 'M'}${X(+x.d).toFixed(1)},${Y(x.pace).toFixed(1)}`).join('')}" class="hline"/>${dots}</svg>`;
+}
+// Versuch: Mitteilung beim Abschnittswechsel. Spiegelt die Uhr sie, vibriert sie
+const Buzz = {
+  ok: () => 'Notification' in window && 'serviceWorker' in navigator,
+  async allow() { try { return this.ok() && (await Notification.requestPermission()) === 'granted'; } catch (e) { return false; } },
+  async send(body, force) {
+    if (!(force || S.profile.buzz) || !this.ok() || Notification.permission !== 'granted') return false;
+    try { const r = await navigator.serviceWorker.ready; await r.showNotification('Läuft.', { body, tag: 'laeuft-wechsel', renotify: true, icon: 'icon-192.png', lang: 'de' }); return true; } catch (e) { return false; }
+  },
 };
 
 /* ------------------------------------------------------------------ */
@@ -1837,6 +2207,7 @@ VIEWS.more = function viewMore() {
     <button class="btn ghost" style="margin-top:8px" data-act="restart-plan">Plan neu starten</button>
   </div>
   <h2>Liegestütze</h2><div class="card"><div class="spread"><div><div class="small muted">Stufe ${pushLevelOf() + 1} von ${PUSH_LEVELS.length}</div><b>${esc(PUSH_LEVELS[pushLevelOf()].name)}</b><div class="small muted">Ziel: 3 × ${PUSH_LEVELS[pushLevelOf()].lo}–${PUSH_LEVELS[pushLevelOf()].hi}</div></div><div class="row" style="flex-wrap:nowrap"><button class="iconbtn" data-act="push-level" data-d="-1" aria-label="Eine Stufe leichter"><span class="d-font" style="font-size:28px">−</span></button><button class="iconbtn" data-act="push-level" data-d="1" aria-label="Eine Stufe schwerer"><span class="d-font" style="font-size:28px">+</span></button></div></div><p class="small muted" style="margin:10px 0 0">Die Stufe steigt automatisch, sobald du in allen Sätzen das obere Ziel schaffst. Hier kannst du sie selbst anpassen.</p></div>
+  ${watchMore()}
   <h2>Ansagen & Töne</h2><div class="card list">
     ${toggleRow('voice', 'Sprachansagen', 'Intervalle, Übungen und Pausen', p.voice)}
     ${toggleRow('kmVoice', 'Kilometer-Ansagen', 'Zeit und Tempo nach jedem Kilometer', p.kmVoice)}
@@ -1955,7 +2326,7 @@ const RUN = {
     const it = itemId ? findItem(itemId) : null, segs = test ? RUN_TEST : it ? parseRun(it.code) : null;
     this.st = { id: uid(), phase: 'ready', test: !!test, planItem: it ? it.id : null, title: test ? 'Lauf-Test' : it ? itemShort(it) : 'Freier Lauf', code: it ? it.code : null, name: it ? it.name : null,
       segs: segs ? segs.map(s => ({ ...s })) : null, total: segs ? segs.reduce((a, s) => a + s.s, 0) : 0,
-      startedAt: 0, resumedAt: 0, activeMs: 0, paused: false, dist: 0, pts: [], last: null, recent: [], splits: [], lastSplitT: 0,
+      startedAt: 0, resumedAt: 0, activeMs: 0, paused: false, pausedAt: 0, breaks: [], dist: 0, pts: [], last: null, recent: [], splits: [], lastSplitT: 0,
       segIdx: -1, beepMark: '', halfSaid: false, doneSaid: false, savedAt: 0 };
     this.gps = { acc: null, at: 0, err: null };
     this.startWatch(); Wake.on();
@@ -2034,7 +2405,7 @@ const RUN = {
     if (info.idx !== st.segIdx) {
       st.segIdx = info.idx;
       if (st.test) { if (info.idx === 1) st.d1 = st.dist; if (info.idx >= 2 && st.d2 == null) st.d2 = st.dist; this.updateCtrl(); }
-      if (info.idx < segs.length) { Voice.say(st.test ? RUN_TEST_SAY[info.idx] : segAnnounce(segs, info.idx)); Sound.signal(segs[info.idx].k); }
+      if (info.idx < segs.length) { Voice.say(st.test ? RUN_TEST_SAY[info.idx] : segAnnounce(segs, info.idx)); Sound.signal(segs[info.idx].k); if (info.idx) Buzz.send(`${segs[info.idx].label}${st.test ? '' : ', ' + segMin(segs[info.idx].s)}`); }
       else if (!st.doneSaid) { st.doneSaid = true; Sound.fanfare(); Voice.say(st.test ? 'Fertig. Tippe auf Beenden, dann siehst du dein Ergebnis.' : 'Geschafft! Dein Lauf für heute ist komplett. Tippe auf Beenden – oder lauf einfach weiter.'); }
     }
     if (info.idx < segs.length) {
@@ -2083,13 +2454,14 @@ const RUN = {
   },
   pause() {
     const st = this.st; if (!st || st.paused || st.phase !== 'running') return;
-    st.activeMs += Date.now() - st.resumedAt; st.resumedAt = 0; st.paused = true; st.last = null; st.recent = [];
+    st.activeMs += Date.now() - st.resumedAt; st.resumedAt = 0; st.paused = true; st.pausedAt = Date.now(); st.last = null; st.recent = [];
     if (st.pts.length && st.pts[st.pts.length - 1] !== null) st.pts.push(null);
     Voice.say('Pausiert.'); this.persist(); this.updateCtrl(); this.updateUI();
   },
   resume() {
     const st = this.st; if (!st || !st.paused) return;
-    st.paused = false; st.resumedAt = Date.now();
+    if (st.pausedAt) (st.breaks = st.breaks || []).push([Math.round(st.activeMs / 1000), Math.round((Date.now() - st.pausedAt) / 1000)]);
+    st.paused = false; st.pausedAt = 0; st.resumedAt = Date.now();
     Voice.say('Weiter geht’s.'); this.persist(); this.updateCtrl(); this.updateUI();
   },
   updateCtrl() { const c = document.getElementById('r-ctrl'); if (c) c.innerHTML = runCtrlHtml(); },
@@ -2134,6 +2506,8 @@ const RUN = {
     const log = { id: st.id, type: 'run', date: new Date(st.startedAt || Date.now()).toISOString(), title: st.title, planItem: st.planItem, code: st.code,
       durationSec: Math.round(t), distanceM: Math.round(distM), splits: st.splits, maxContSec: Math.round(maxContinuous(st.segs, t, distM)),
       plannedSec: st.test ? 0 : st.total, feel: UIF.feel, note: noteEl ? noteEl.value.trim() : '', hasTrack: nPts > 1 };
+    if (st.breaks && st.breaks.length) log.breaks = st.breaks; // [Trainingssekunde, Länge der Pause]
+    log.elapsedSec = Math.round(t + (st.breaks || []).reduce((a, x) => a + x[1], 0));
     if (st.test) log.test = true;
     if (st.planItem && st.segs) log.result = UIF.result;
     if (log.hasTrack) { try { await Store.set('track:' + log.id, st.pts); } catch (e) { log.hasTrack = false; } }
@@ -2163,7 +2537,7 @@ VIEWS.runReady = function viewRunReady() {
     ${st.test ? `<div class="card hero k-run"><h3 class="hero-title">Wie lange läufst du locker am Stück?</h3><ol class="small steps"><li>5 Minuten zügig gehen zum Aufwärmen</li><li>Locker laufen, so lange es gut geht (höchstens 30 Minuten). Du solltest noch in ganzen Sätzen sprechen können.</li><li>Wenn du gehen musst: „Ich muss gehen“ tippen, dann 5 Minuten auslaufen</li></ol></div>
     <div class="card note small muted">Kein Wettlauf: Langsam ist richtig. Bei Schmerzen, Schwindel, Brustschmerz oder Atemnot sofort aufhören und ärztlich abklären lassen.</div>` : `<div class="card hero k-run"><h3 class="hero-title">${esc(st.title)}</h3>${free ? '<p class="muted small">Ohne Vorgaben – Zeit, Distanz und Pace werden gemessen.</p>' : `<p class="muted small">Gesamt ${fmtMin(st.total)}</p>${timeline(st.segs)}<div class="small" style="margin-top:6px">${describeRun(st.code).map(esc).join('<br>')}</div>`}</div>`}
     <div class="card gpsbox" id="gpsbox">${gpsBoxHtml()}</div>
-    <div class="card small muted" style="display:flex;gap:10px">${IC.info}<span>Lass die App während des Laufs geöffnet – das Display bleibt automatisch an. Mit dem Schloss oben rechts schaltest du auf einen schwarzen Bildschirm (spart Akku, sperrt Berührungen).</span></div>
+    <div class="card small muted" style="display:flex;gap:10px">${IC.info}<span>Lass die App während des Laufs geöffnet – das Display bleibt automatisch an. Mit dem Schloss oben rechts schaltest du auf einen schwarzen Bildschirm (spart Akku, sperrt Berührungen).</span></div>${watchHint()}
     <label class="toggle card"><span><b>Sprachansagen</b></span><input type="checkbox" data-change="pref" data-key="voice" ${S.profile.voice ? 'checked' : ''}><i></i></label>
     <div class="sticky-bottom"><button class="btn primary big" data-act="run-begin">${IC.play} ${st.test ? 'Lauf-Test starten' : 'Lauf starten'}</button></div>`;
 };
@@ -2388,7 +2762,7 @@ const KP = {
     const st = this.st; if (!st) return;
     const dur = Math.max(0, (st.endedAt - st.startedAt - st.pausedTotal) / 1000), total = st.steps.filter(x => x.t === 'ex').length, noteEl = document.getElementById('sum-note');
     const log = { id: st.id, type: st.type, date: new Date(st.startedAt).toISOString(), title: KRAFT[st.variant].name, variant: st.variant, planItem: st.planItem,
-      durationSec: Math.round(dur), exercises: Math.min(st.exDone, total), exTotal: total, feel: UIF.feel, note: noteEl ? noteEl.value.trim() : '' };
+      durationSec: Math.round(dur), elapsedSec: Math.round((st.endedAt - st.startedAt) / 1000), exercises: Math.min(st.exDone, total), exTotal: total, feel: UIF.feel, note: noteEl ? noteEl.value.trim() : '' };
     if (st.test) { log.test = true; this.clear(); await saveTest(log, { id: log.id, at: log.date, kind: 'kraft', ...st.meas }); return; }
     if (st.sets.length) log.sets = [...st.sets].sort((a, b) => a.i - b.i).map(({ i, ...x }) => x);
     S.logs.push(log);
@@ -2417,7 +2791,7 @@ VIEWS.kraftReady = function viewKraftReady() {
   if (has('row')) { needs.push('einen Rucksack mit Büchern oder Wasserflaschen'); if (!(pl && (pl.lvl === 3 || pl.lvl === 9))) needs.push('einen Stuhl zum Abstützen'); }
   const check = pl && S.profile.pushLevel == null ? `<div class="card"><b>Kurzer Liegestütz-Check</b><p class="small muted" style="margin:4px 0 10px">Wie viele saubere Liegestütze am Boden schaffst du am Stück? Danach richtet sich deine Startstufe.</p><div class="chips">${PUSH_START.map(([t, v]) => `<button data-act="push-start" data-v="${v}">${t}</button>`).join('')}</div></div>` : '';
   return `<header class="topbar"><button class="iconbtn" data-act="k-cancel" aria-label="Abbrechen">${IC.close}</button><div class="tb-title">${esc(T.name)}</div><div class="tb-right"></div></header>
-    <div class="card hero ${k}"><h3 class="hero-title">${esc(T.long)}</h3><div class="muted small">Ca. ${fmtMin(kraftSec(st.steps))}, alles mit Ansage.</div><p class="small" style="margin:10px 0 0">Du brauchst: ${needs.length ? joinDe(needs) : 'nur dich'}.</p></div>${check}
+    <div class="card hero ${k}"><h3 class="hero-title">${esc(T.long)}</h3><div class="muted small">Ca. ${fmtMin(kraftSec(st.steps))}, alles mit Ansage.</div><p class="small" style="margin:10px 0 0">Du brauchst: ${needs.length ? joinDe(needs) : 'nur dich'}.</p></div>${check}${watchHint()}
     ${kraftOverview(st.steps)}
     <div class="sticky-bottom"><button class="btn primary big" data-act="k-begin">${IC.play} Training starten</button></div>`;
 };
@@ -2662,6 +3036,7 @@ const ACT = {
     const it = D.target && D.target !== 'bonus' ? findItem(D.target) : null;
     const log = { id: uid(), type: 'alt', sport: sportId, sportName: name, icon: sp.icon, title: name, date: date.toISOString(), durationSec: Math.round(min * 60),
       distanceM: sp.dist && km > 0 ? Math.round(km * 1000) : 0, intensity: D.intensity, feel: UIF.feel, note: String(D.note || '').trim(), planItem: it ? it.id : null };
+    await takeSession(log, D.w);
     if (it) S.items[it.id] = { status: 'replaced', log: log.id, at: log.date };
     S.logs.push(log);
     S.meta.altRecent = [sportId, ...(S.meta.altRecent || []).filter(x => x !== sportId)].slice(0, 6);
@@ -2784,6 +3159,7 @@ const ACT = {
     const log = { id: uid(), type, date: date.toISOString(), title: it ? itemShort(it) : type === 'run' ? 'Lauf' : type === 'kraft' ? 'Kraft-Einheit' : 'Nacken-Pause',
       durationSec: Math.round(min * 60), distanceM: type === 'run' && km > 0 ? Math.round(km * 1000) : 0, feel: UIF.feel, note: String(D.note || '').trim(), manual: true, planItem: it ? it.id : null };
     if (type === 'run') { log.maxContSec = it ? Math.round(maxContinuous(parseRun(it.code), log.durationSec)) : 0; if (it) { log.code = it.code; log.result = min * 60 >= itemDurSec(it) * 0.75 ? 'all' : 'no'; } }
+    await takeSession(log, D.w);
     if (it) S.items[it.id] = { status: 'done', log: log.id, at: log.date, ...(it.kind === 'run' ? { code: it.code, name: it.name } : {}) };
     S.logs.push(log); MAN.d = null;
     const prog = !it ? null : it.kind === 'run' ? adaptRun(log) : adaptKraft(log, { ids: KRAFT[it.variant].circuit, phase: it.phase, deload: it.deload });
@@ -2811,6 +3187,37 @@ const ACT = {
     createPlan({ level: D.level, days: D.days, start: ymd(new Date()) });
     SET.draft = null; await saveNow(); toast('Neuer Plan gestartet ✓'); tab('today');
   },
+  watch: () => { if (current().view === 'watchReview') { WATCH.res = null; NAV.stack.pop(); if (current().view === 'watch') { render(); window.scrollTo(0, 0); return; } } go('watch'); },
+  'w-fetch': () => { try { localStorage.setItem('watchWait', String(Date.now())); } catch (e) { /* egal */ } OUT.open(`shortcuts://run-shortcut?name=${encodeURIComponent(CUT)}&input=text&text=${encodeURIComponent('webapp://' + location.host + location.pathname)}`); },
+  'w-ask': () => pasteDialog(),
+  'w-hand': () => pasteDialog(true),
+  'w-paste': async () => { let t = null; try { t = await navigator.clipboard.readText(); } catch (e) { /* nicht erlaubt */ } if (t == null) pasteDialog(true); else takeText(t); },
+  'w-text': () => { const el = document.getElementById('w-text'); if (el) takeText(el.value); },
+  'w-apply': () => applyWatch(),
+  'w-drop': () => { WATCH.res = null; back(); },
+  'w-off': () => { S.watch.on = false; S.watch.open = []; save(); back(); toast('Erinnerungen an die Uhr sind aus. Deine Pulswerte bleiben.'); },
+  'w-open': ({ a }) => {
+    const o = S.watch.open.find(x => x.a === +a); if (!o) return;
+    const d = new Date(o.a), plan = openItemsAround(d).filter(i => sameDay(i.date, d)), b = (act, label, cls = '', more = '') => `<button class="btn ${cls}" data-act="w-as" data-as="${act}" data-a="${o.a}" ${more}>${label}</button>`;
+    openModal(`<h3>Was war das?</h3><p class="muted">${fmtDate(d)}, ${fmtClock(d)} Uhr: ${o.min} Min., Puls Ø ${o.avg}, max. ${o.max}.</p><div class="modal-btns">${plan.map(i => b('item', `${i.kind === 'run' ? IC.run : IC.kraft} Geplant: ${esc(itemShort(i))}`, '', `data-item="${i.id}"`)).join('')}${b('alt', `${IC.swap} Badminton, Rad oder anderer Sport`)}${b('run', `${IC.run} Lauf ohne App`)}${b('kraft', `${IC.kraft} Kraft ohne App`)}${b('skip', 'Kein Training', 'ghost')}</div>`);
+  },
+  'w-as': ({ as, a, item }) => {
+    const o = S.watch.open.find(x => x.a === +a); closeModal(true); if (!o) return;
+    const it = item ? findItem(item) : null, date = ymd(new Date(o.a)); UIF.feel = 3;
+    if (as === 'skip') { S.watch.skip[o.a] = true; S.watch.open = S.watch.open.filter(x => x !== o); save(); render(); toast('Ausgeblendet.'); return; }
+    if (as === 'alt') { ALTF.d = { item: null, sport: (S.meta.altRecent || [])[0] || 'badminton', custom: '', date, min: String(o.min), km: '', intensity: intOf(o.avg), target: 'auto', note: '', w: o.a }; go('alt', {}); return; }
+    MAN.d = { item: it ? it.id : null, type: it ? (it.kind === 'run' ? 'run' : 'kraft') : as, date, min: String(o.min), km: '', note: '', w: o.a }; go('manual', { item: it ? it.id : null });
+  },
+  'form-light': () => {
+    const it = schedule().flatMap(w => w.items).find(i => sameDay(i.date, day0()) && !itemStatus(i)); if (!it) return;
+    const snap = snapState(), why = 'Heute leichter, damit du dich erholst.'; let line = '';
+    if (it.kind === 'run') line = setTweak(it, scaleRun(it.code, 0.8), why);
+    else { (S.plan.tweaks || (S.plan.tweaks = {}))[it.id] = { light: true, why }; touchPlan(); line = `Heute: ${KRAFT[it.variant].name} etwas leichter`; }
+    S.meta.dismissed['form' + ymd(new Date())] = true;
+    if (line) recordChange(it.kind, 'Nach der letzten Nacht hast du es leichter gestellt.', [dot(line)], snap);
+    save(); render(); toast('Heute etwas leichter.');
+  },
+  'buzz-test': async () => { const ok = await Buzz.allow(); if (!ok) { toast('Mitteilungen sind nicht erlaubt. Einschalten kannst du sie in den iPhone-Einstellungen unter Mitteilungen.', 4200); return; } toast('In 5 Sekunden kommt eine Mitteilung.'); setTimeout(() => Buzz.send('Test: Vibriert die Uhr?', true), 5000); },
   'test-voice': () => { Sound.unlock(); Voice.say('Hallo! So klingen deine Ansagen. Jetzt laufen. 3 Minuten.'); Sound.signal('run'); if (!S.profile.voice) toast('Sprachansagen sind ausgeschaltet.'); },
   ics: async () => {
     const txt = buildIcs(S.profile.remind), n = (txt.match(/BEGIN:VEVENT/g) || []).length;
@@ -2833,7 +3240,12 @@ const CHG = {
   'ob-voice': el => { OB.voice = el.checked; saveOb(); },
   'ob-date': el => { OB.date = el.value; saveOb(); },
   'alt-date': el => { if (!ALTF.d) return; ALTF.d.date = el.value || ymd(new Date()); ALTF.d.picked = false; ALTF.d.target = 'auto'; render(); },
-  pref: el => { S.profile[el.dataset.key] = el.checked; save(); if (el.dataset.key === 'voice' && el.checked) { Sound.unlock(); Voice.say('Sprachansagen sind an.'); } },
+  'w-num': el => {
+    const k = el.dataset.key, v = Math.round(+el.value || 0), y = new Date().getFullYear(), ok = !v || (k === 'birthYear' ? v >= 1920 && v <= y - 10 : v >= 120 && v <= 230);
+    if (!ok) { toast(k === 'birthYear' ? 'Bitte das Geburtsjahr vierstellig eintragen.' : 'Bitte einen Wert zwischen 120 und 230 eintragen.'); return; }
+    S.profile[k] = v; save(); if (!el.dataset.quiet) render();
+  },
+  pref: el => { S.profile[el.dataset.key] = el.checked; save(); if (el.dataset.key === 'buzz' && el.checked) Buzz.allow().then(ok => { if (!ok) { S.profile.buzz = false; save(); render(); toast('Mitteilungen sind nicht erlaubt.'); } }); if (el.dataset.key === 'voice' && el.checked) { Sound.unlock(); Voice.say('Sprachansagen sind an.'); } },
   remind: el => { S.profile.remind = el.value || '18:00'; save(); },
 };
 document.addEventListener('click', e => {
@@ -2881,12 +3293,13 @@ async function init() {
   if (!S.plan && S.ob) Object.assign(OB, S.ob); // angefangene Einrichtung fortsetzen
   Voice.init();
   render();
-  recoverRun();
+  recoverRun().then(watchBack);
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') { if (saveT) saveNow(); return; }
     const v = current().view;
     if (!FULL.has(v) && !_modal) render(); // z. B. nach Mitternacht aktualisieren
+    watchBack();
   });
   window.addEventListener('pagehide', () => { if (saveT) saveNow(); if (RUN.st) RUN.persist(); });
 }
