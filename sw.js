@@ -1,10 +1,19 @@
 /* Läuft. – Service Worker: macht die App offline nutzbar.
-   Bei jeder neuen Version VERSION erhöhen, damit iPhones die neuen Dateien laden. */
-const VERSION = 'laeuft-v1.5.0';
+   Bei jeder neuen Version VERSION erhöhen, damit iPhones die neuen Dateien laden. Dieselbe Nummer steht in app.js, index.html und style.css. */
+const VERSION = 'laeuft-v1.6.0';
 const ASSETS = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png', './bigshoulders-800.woff2', './bigshoulders-900.woff2'];
 
+// Eine neue Version kommt ganz oder gar nicht: erst alles frisch holen ('reload' umgeht den Zwischenspeicher des Browsers), dann prüfen, dann ablegen.
+// Fehlt eine der neuen Dateien auf dem Server, bricht die Installation ab: Die App bleibt bei der alten Version und versucht es beim nächsten Öffnen wieder
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil((async () => {
+    const files = await Promise.all(ASSETS.map(async u => { const r = await fetch(u, { cache: 'reload' }); if (!r.ok) throw new Error(`${u}: ${r.status}`); return [u, r]; }));
+    const v = VERSION.replace('laeuft-v', ''), marks = { './app.js': `APP_VERSION = '${v}'`, './index.html': `data-version="${v}"`, './style.css': `Läuft. ${v} –` };
+    for (const [u, r] of files) if (marks[u] && !(await r.clone().text()).includes(marks[u])) throw new Error(`${u} gehört zu einer anderen Version`);
+    const c = await caches.open(VERSION);
+    await Promise.all(files.map(([u, r]) => c.put(u, r)));
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', e => {

@@ -1,10 +1,10 @@
 'use strict';
 /* =====================================================================
    Läuft. – Laufen, Bauch, Rücken & Nacken
-   Web-App (PWA) fürs iPhone. Alle Daten bleiben lokal auf dem Gerät.
+   Web-App (PWA) fürs iPhone. Alle Trainingsdaten bleiben lokal auf dem Gerät, von außen kommen nur die Kartenbilder.
    ===================================================================== */
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 
 /* ------------------------------------------------------------------ */
 /* Helfer                                                              */
@@ -116,11 +116,26 @@ const Store = (() => {
     async set(k, v) { const db = await open(); if (!db) { localStorage.setItem(P + k, JSON.stringify(v)); return; } return req(db, 'readwrite', s => s.put(v, k)); },
     async del(k) { const db = await open(); if (!db) { localStorage.removeItem(P + k); return; } return req(db, 'readwrite', s => s.delete(k)); },
     async keys() { const db = await open(); if (!db) return Object.keys(localStorage).filter(x => x.startsWith(P)).map(x => x.slice(P.length)); return req(db, 'readonly', s => s.getAllKeys()); },
+    // Alles ersetzen, in einem Zug: Scheitert ein Schritt, bleibt der alte Stand
+    async replace(entries) {
+      const db = await open();
+      if (!db) {
+        const own = () => Object.keys(localStorage).filter(x => x.startsWith(P)), old = own().map(x => [x, localStorage.getItem(x)]);
+        try { own().forEach(x => localStorage.removeItem(x)); entries.forEach(([k, v]) => localStorage.setItem(P + k, JSON.stringify(v))); }
+        catch (e) { own().forEach(x => localStorage.removeItem(x)); old.forEach(([x, v]) => localStorage.setItem(x, v)); throw e; }
+        return;
+      }
+      await new Promise((res, rej) => {
+        const tx = db.transaction('kv', 'readwrite'), s = tx.objectStore('kv');
+        tx.oncomplete = () => res(); tx.onabort = () => rej(tx.error || new Error('abgebrochen'));
+        try { s.clear(); entries.forEach(([k, v]) => s.put(v, k)); } catch (e) { tx.abort(); }
+      });
+    },
     async clear() { const db = await open(); if (!db) { Object.keys(localStorage).filter(x => x.startsWith(P)).forEach(x => localStorage.removeItem(x)); return; } return req(db, 'readwrite', s => s.clear()); },
   };
 })();
 
-const PROFILE0 = { voice: true, beeps: true, kmVoice: true, remind: '18:00', adapt: true, hrAdapt: true, hrMax: 0, birthYear: 0, buzz: false };
+const PROFILE0 = { voice: true, beeps: true, kmVoice: true, remind: '18:00', adapt: true, hrAdapt: true, hrMax: 0, birthYear: 0, buzz: false, map: true };
 let S = null; // gesamter App-Zustand
 const freshState = () => ({
   v: 1, profile: null, plan: null, items: {}, logs: [], badges: {},
@@ -374,6 +389,7 @@ const isDone = st => st === 'done' || st === 'replaced';
 const HELP = [
   { t: 'App auf dem iPhone installieren', b: `<ol class="small"><li>Diese Seite in <b>Safari</b> öffnen.</li><li>Auf <b>Teilen</b> tippen (Quadrat mit Pfeil – ggf. zuerst auf „…“).</li><li><b>„Zum Home-Bildschirm“</b> wählen, „Als Web-App öffnen“ eingeschaltet lassen und auf <b>Hinzufügen</b> tippen.</li><li>Ab jetzt „Läuft.“ über das neue Icon starten. Dann funktioniert die App auch offline.</li></ol>` },
   { t: 'GPS & Display beim Laufen', b: `<p class="small">iOS erlaubt Web-Apps kein GPS im Hintergrund. Lass die App während des Laufs deshalb <b>geöffnet</b> – das Display bleibt automatisch an (ab iOS 18.4). Mit dem <b>Schloss-Symbol</b> wechselst du in den Taschenmodus: schwarzer Bildschirm, spart Akku und sperrt Berührungen.</p><p class="small">Kein Standort? Prüfe <b>Einstellungen → Datenschutz & Sicherheit → Ortungsdienste</b>: Ortungsdienste an, bei <b>Safari-Websites</b> „Beim Verwenden der App“ wählen und „Genauer Standort“ einschalten. Ohne GPS misst die App nur die Zeit – die Distanz kannst du am Ende nachtragen.</p>` },
+  { t: 'Karte & Höhenmeter', b: `<p class="small">Beim Laufen siehst du deine Strecke auf der Karte. Tippe darauf, dann wird sie groß: Du kannst sie verschieben, mit zwei Fingern zoomen und mit dem Fadenkreuz zurück zu dir springen. Im Verlauf hat jeder aufgezeichnete Lauf seine Karte.</p><p class="small">Die Kartenbilder kommen aus dem Internet. Ohne Netz zeigt die App nur deine Linie. Aufgezeichnet wird trotzdem alles.</p><p class="small">Die Höhe misst das iPhone per GPS, sie schwankt um einige Meter. Deshalb zählen nur deutliche An- und Abstiege. Rechne mit einem ungefähren Wert.</p>` },
   { t: 'Keine Ansagen zu hören?', b: `<p class="small">Lautstärke prüfen und unter „Ansagen & Töne“ die Sprachansagen einschalten. Ansagen und Töne starten erst, nachdem du im Training auf „Start“ getippt hast – so verlangt es iOS.</p>` },
   { t: 'Wie ist der Plan aufgebaut?', b: `<p class="small">10 Wochen in drei Phasen: Die Laufabschnitte werden Woche für Woche etwas länger, die Rumpfübungen alle paar Wochen etwas umfangreicher, die Liegestütze steigern sich nach deinem Können. In Woche 4 und 8 wird es bewusst leichter (Entlastung). Läufe liegen möglichst nie an zwei Tagen direkt hintereinander – dazwischen trainierst du Bauch, Rücken und Nacken oder erholst dich.</p><p class="small">Wo du einsteigst, entscheidet die Einstufung am Anfang. Danach passt sich der Plan nach jeder Einheit an.</p>` },
   { t: 'Wie passt sich der Plan an?', b: `<p class="small">Nach jeder Einheit fragt die App, ob du alles geschafft hast und wie es sich angefühlt hat. Daraus ergibt sich, wie es weitergeht:</p><ul class="small"><li><b>Lauf zu schwer:</b> Der nächste Lauf wird kürzer. Passiert das zweimal hintereinander, wiederholst du die Woche, wenn nötig mit einem leichteren Programm.</li><li><b>Lauf zu leicht:</b> Der nächste Lauf wird etwas länger. Zweimal hintereinander: Du überspringst eine Woche. Mehr als eine Woche auf einmal geht nicht, denn Sehnen und Gelenke brauchen länger als die Ausdauer.</li><li><b>Übung nicht geschafft oder zu schwer:</b> weniger Zeit oder Wiederholungen, danach die leichte Variante.</li><li><b>Übung zu leicht:</b> mehr Zeit oder Wiederholungen, danach die schwere Variante.</li><li><b>Liegestütze:</b> Die Stufe steigt oder sinkt nach deinen gezählten Wiederholungen.</li><li><b>Längere Pause:</b> Die App schlägt einen sanften Wiedereinstieg vor.</li></ul><p class="small">„Locker“ ist beim Laufen richtig, nur „Zu leicht“ macht den Plan schwerer. Jede Änderung siehst du sofort mit Grund. Unter „Plan“ stehen alle Anpassungen, die letzte kannst du zurücknehmen. Abschalten geht unter „Plan anpassen“.</p>` },
@@ -1005,7 +1021,7 @@ function stats() {
   const s = {
     sessions: logs.length, runs: runs.length,
     kraft: logs.filter(l => l.type === 'kraft').length, neck: logs.filter(l => l.type === 'nacken').length,
-    km: runs.reduce((a, l) => a + (l.distanceM || 0), 0) / 1000,
+    km: runs.reduce((a, l) => a + (l.distanceM || 0), 0) / 1000, up: runs.reduce((a, l) => a + (l.up || 0), 0),
     time: logs.reduce((a, l) => a + (l.durationSec || 0), 0),
     longestRunM: Math.max(0, ...runs.map(l => l.distanceM || 0)),
     bestPace: withKm.length ? Math.min(...withKm.map(l => l.durationSec / (l.distanceM / 1000))) : NaN,
@@ -1202,6 +1218,9 @@ const IC = {
   download: ic('<path d="M12 3.5V15M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/>'),
   swap: ic('<path d="M5 8h14M15 4l4 4-4 4M19 16H5M9 12l-4 4 4 4"/>'),
   watch: ic('<circle cx="12" cy="12" r="5.5"/><path d="M9.3 7.2 10 3h4l.7 4.2M9.3 16.8 10 21h4l.7-4.2M12 9.6V12l1.6 1.2"/>'),
+  big: ic('<path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/>'),
+  fit: ic('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
+  here: ic('<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22"/>'),
   heart: ic('<path d="M12 20C7 16.4 3.8 13.3 3.8 9.4A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 8.2 1.8c0 3.9-3.2 7-8.2 10.6z"/>'),
 };
 function wordmark() { return '<div class="wordmark" role="img" aria-label="Läuft.">Läuft<i>.</i></div>'; }
@@ -1246,7 +1265,9 @@ function renderTabbar(show) {
   tb.innerHTML = tabs.map(([k, l, i]) => `<button data-act="tab" data-tab="${k}" class="${(active || NAV.tab) === k ? 'on' : ''}" aria-label="${l}">${i}<span>${l}</span></button>`).join('');
 }
 function afterRender(c) {
-  if (c.view === 'running') RUN.updateUI();
+  MAP.small = null;
+  if (c.view === 'running') { RUN.updateUI(); MAP.start(); }
+  if (c.view === 'runSummary') MAP.show(document.getElementById('route'), RUN.st.pts);
   if (c.view === 'kraftPlayer') KP.updateStepUI();
   if (c.view === 'log') { loadRoute(c.params.id); bindHr(c.params.id); }
   if (c.view === 'stats') { ACT['chart-tap']({ chart: 'min', i: 9 }); ACT['chart-tap']({ chart: 'km', i: 9 }); }
@@ -1443,7 +1464,7 @@ function viewOnboarding() {
         <li>${IC.kraft}<span><b>Geführte Kraftübungen</b><br><span class="muted small">Liegestütze, Rudern, Bauch, Rücken und Nacken</span></span></li>
         <li>${IC.repeat}<span><b>Passt sich an</b><br><span class="muted small">Zu schwer oder zu leicht? Der Plan zieht nach</span></span></li>
       </ul>
-      <p class="small muted">Alle Daten bleiben auf diesem Gerät.</p>
+      <p class="small muted">Deine Trainingsdaten bleiben auf diesem Gerät. Aus dem Internet kommen nur die Kartenbilder, das kannst du unter „Mehr“ abschalten.</p>
       <button class="btn primary big" data-act="ob-next">Los geht’s</button>`}
       <button class="linkbtn" data-act="import">${IC.download} Sicherung einspielen</button>`;
   } else if (st === 1 || st === 2) body = askPage(st) + nav('Weiter');
@@ -1543,7 +1564,7 @@ function bibTop(it, extraBody = '') {
   const st = itemStatus(it), rep = st === 'replaced', log = isDone(st) ? logFor(it) : null;
   const band = `<div class="bib-band"><span>${rep ? 'Ersetzt' : it.kind === 'run' ? 'Lauf' : 'Kraft & Stabilität'}</span><span>Woche ${wkNo(it.w)} von ${wkTotal()}</span></div>`;
   const stamp = st === 'done' ? '<div class="stamp">Erledigt</div>' : rep ? '<div class="stamp alt">Ersetzt</div>' : '';
-  const title = rep && log ? `${log.icon} ${esc(log.sportName)}` : esc(itemShort(it));
+  const title = rep && log ? `${esc(log.icon)} ${esc(log.sportName)}` : esc(itemShort(it));
   const meta = rep ? `Statt „${esc(itemShort(it))}“${log ? ' – ' + esc(logSummary(log)) : ''}.` : st === 'done' && log ? esc(logSummary(log)) + '.' : esc(bibMeta(it));
   return `${bibPins()}${band}${stamp}<div class="bib-body"><div class="bib-num">${String(it.n || 0).padStart(2, '0')}</div><div class="bib-title">${title}</div><p class="bib-meta">${meta}</p>${extraBody}</div>`;
 }
@@ -1564,7 +1585,7 @@ function loadHint(it) {
   if (it.kind !== 'run') return '';
   const y = addDays(day0(), -1);
   const l = S.logs.filter(x => x.type === 'alt' && sameDay(new Date(x.date), y) && (x.intensity >= 3 || (x.feel && x.feel <= 2))).pop();
-  return l ? `<p class="small hint-line">${IC.info}<span>Gestern war intensiv (${l.icon} ${esc(l.sportName)}, ${fmtMin(l.durationSec)}). Lauf heute bewusst locker – sind die Beine schwer, ist Erholung die bessere Wahl.</span></p>` : '';
+  return l ? `<p class="small hint-line">${IC.info}<span>Gestern war intensiv (${esc(l.icon)} ${esc(l.sportName)}, ${fmtMin(l.durationSec)}). Lauf heute bewusst locker – sind die Beine schwer, ist Erholung die bessere Wahl.</span></p>` : '';
 }
 function restDayCard() {
   return `<div class="hero ghostbib k-neck"><div class="ghost-head"><span>Heute keine Startnummer</span></div><div class="ghost-title">Ruhetag.</div><p class="muted">Erholung ist Training für morgen. Wenn du magst: ein Spaziergang oder eine kurze Nacken-Pause.</p><button class="btn primary" data-act="neck">${IC.neck} Nacken-Pause starten</button></div>`;
@@ -1583,7 +1604,7 @@ function weekCard(wk) {
   const days = [...Array(7)].map((_, i) => {
     const d = addDays(wk.start, i), it = wk.items.find(x => sameDay(x.date, d)), st = it ? itemStatus(it) : null;
     const cls = [it ? (it.kind === 'run' ? 'k-run' : 'k-kraft') : 'rest', st || '', sameDay(d, t) ? 'today' : '', it && !st && d < t ? 'missed' : ''].join(' ');
-    const icon = st === 'done' ? IC.check : st === 'replaced' ? `<span class="emo">${(logFor(it) || { icon: '✓' }).icon}</span>` : it ? (it.kind === 'run' ? IC.run : IC.kraft) : '';
+    const icon = st === 'done' ? IC.check : st === 'replaced' ? `<span class="emo">${esc((logFor(it) || { icon: '✓' }).icon)}</span>` : it ? (it.kind === 'run' ? IC.run : IC.kraft) : '';
     return `<div class="wd ${cls}"><span>${WD[wdMon(d)]}</span><i>${icon}</i></div>`;
   }).join('');
   return `<section class="wk"><div class="wk-head"><span>Woche ${wkNo(wk.w)} von ${wkTotal()}</span><span>${wk.deload ? '<span class="tag">Entlastung</span>' : ''}${wk.final ? '<span class="tag gold">Zielwoche</span>' : ''}</span></div>
@@ -1592,7 +1613,7 @@ function weekCard(wk) {
 }
 function itemRow(it, catchUp = false) {
   const st = itemStatus(it), isRun = it.kind === 'run', log = st === 'replaced' ? logFor(it) : null;
-  const icon = st === 'done' ? IC.check : log ? `<span class="emo">${log.icon}</span>` : isRun ? IC.run : IC.kraft;
+  const icon = st === 'done' ? IC.check : log ? `<span class="emo">${esc(log.icon)}</span>` : isRun ? IC.run : IC.kraft;
   const sub = st === 'skipped' ? `${fmtDate(it.date)}, ausgelassen` : log ? `${fmtDate(it.date)}, ersetzt durch ${esc(log.sportName)}` : fmtDate(it.date) + (it.why && !st ? ', angepasst' : '');
   const mins = Math.round((log ? log.durationSec : itemDurSec(it)) / 60);
   const right = catchUp ? `<button class="iconbtn sm" data-act="alt" data-item="${it.id}" aria-label="Durch anderen Sport ersetzen">${IC.swap}</button><button class="btn small primary" data-act="start-item" data-id="${it.id}">Nachholen</button>` : `<span class="item-val">${mins}<small>Min.</small></span>`;
@@ -1717,7 +1738,7 @@ function kmChart(wd) {
 VIEWS.stats = function viewStats() {
   const s = stats(), wd = weeklyData(10);
   let html = `<h1>Fortschritt.</h1><div class="statnums">
-    ${tile2('Kilometer gesamt', fmtNum(s.km, 1))}${tile2('Läufe', s.runs)}
+    ${tile2('Kilometer gesamt', `${fmtNum(s.km, 1)}${s.up ? `<small>↑ ${fmtNum(s.up)} m</small>` : ''}`)}${tile2('Läufe', s.runs)}
     ${tile2('Kraft-Einheiten', s.kraft)}${tile2('Nacken-Pausen', s.neck)}
     ${tile2('Andere Sportarten', s.alt)}${tile2('Einheiten gesamt', s.sessions)}
     ${tile2('Trainingszeit', s.time >= 3600 ? `${fmtNum(s.time / 3600, 1)}<small>Std.</small>` : fmtMin(s.time))}${tile2('Serie (Wochen)', `${s.streak}<small>Rekord ${s.bestStreak}</small>`)}
@@ -1749,7 +1770,7 @@ function pushSection() {
 }
 function logRow(l) {
   const alt = l.type === 'alt', k = l.type === 'run' ? 'k-run' : l.type === 'nacken' ? 'k-neck' : alt ? 'k-alt' : 'k-kraft';
-  const i = alt ? `<span class="emo">${l.icon || '✨'}</span>` : l.type === 'run' ? IC.run : l.type === 'nacken' ? IC.neck : IC.kraft;
+  const i = alt ? `<span class="emo">${esc(l.icon || '✨')}</span>` : l.type === 'run' ? IC.run : l.type === 'nacken' ? IC.neck : IC.kraft;
   const bonus = alt && !(l.planItem && S.items[l.planItem] && S.items[l.planItem].log === l.id);
   const val = l.type === 'run' && l.distanceM ? `${fmtKm(l.distanceM, 1)}<small>km</small>` : `${Math.round((l.durationSec || 0) / 60)}<small>Min.</small>`;
   return `<div class="item ${k}" data-act="open-log" data-id="${l.id}"><div class="item-ic">${i}</div><div class="item-main"><b>${esc(l.title)}${bonus ? '<span class="tag">Bonus</span>' : ''}</b><span>${fmtDate(new Date(l.date))}${FEEL[l.feel] ? ' ' + FEEL[l.feel].e : ''}${l.hr ? ` Puls ${l.hr.avg}` : ''}</span></div><span class="item-val">${val}</span></div>`;
@@ -1765,25 +1786,227 @@ function historyList() {
   }
   return html;
 }
-function routeSvg(pts) {
-  const P = pts.filter(Boolean);
-  if (P.length < 2) return '';
-  const lat0 = P.reduce((a, p) => a + p[0], 0) / P.length, kx = Math.cos(lat0 * Math.PI / 180);
-  const xs = P.map(p => p[1] * kx), ys = P.map(p => -p[0]);
-  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  const W = 320, H = 200, pad = 14;
-  const sc = Math.min((W - 2 * pad) / Math.max(maxX - minX, 1e-7), (H - 2 * pad) / Math.max(maxY - minY, 1e-7));
-  const ox = (W - (maxX - minX) * sc) / 2, oy = (H - (maxY - minY) * sc) / 2;
-  const X = p => ((p[1] * kx - minX) * sc + ox).toFixed(1), Y = p => ((-p[0] - minY) * sc + oy).toFixed(1);
-  let d = '', pen = false;
-  for (const p of pts) { if (!p) { pen = false; continue; } d += `${pen ? 'L' : 'M'}${X(p)},${Y(p)}`; pen = true; }
-  const a = P[0], b = P[P.length - 1];
-  return `<svg viewBox="0 0 ${W} ${H}" class="routesvg" role="img" aria-label="Gelaufene Strecke"><path d="${d}" class="rt"/><circle cx="${X(a)}" cy="${Y(a)}" r="6" class="rs"/><circle cx="${X(b)}" cy="${Y(b)}" r="6" class="re"/></svg><div class="legend"><span><i class="sw" style="background:var(--good)"></i>Start</span><span><i class="sw" style="background:var(--text)"></i>Ziel</span></div>`;
+/* Karte: Die Bilder kommen von OpenStreetMap, mehr braucht es dafür nicht. Dessen Regeln (operations.osmfoundation.org/policies/tiles):
+   Quelle sichtbar auf der Karte nennen, nur Bilder holen, die gerade zu sehen sind, nichts auf Vorrat, Absender (Referer) nicht unterdrücken.
+   Ohne Netz oder mit ausgeschalteten Kartenbildern bleibt die Linie. */
+const TILE_URL = 'https://tile.openstreetmap.org', TILE = 256;
+const MAP_PRIVACY = 'Die Kartenbilder kommen von OpenStreetMap. Dort sieht man deine IP-Adresse, die Adresse dieser App und welchen Ausschnitt du ansiehst, also ungefähr, wo du läufst. Strecke, Zeiten und Puls bleiben auf deinem iPhone.';
+const tilesOn = () => !S.profile || S.profile.map !== false;
+// Mercator: ganze Welt = 0 bis 1
+const worldX = lon => (lon + 180) / 360, worldY = lat => { const s = Math.sin(clamp(lat, -85, 85) * Math.PI / 180); return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI); };
+class TrackMap {
+  constructor(el, pts, { live = false, big = false } = {}) {
+    Object.assign(this, { el, pts, live, big, follow: live, z: 16, x: null, y: null, me: null, spot: null, n: -1, tiles: new Map(), want: [], idle: 0, raf: 0 });
+    const btn = (act, label, body, extra = '') => `<button data-act="${act}" ${extra} aria-label="${label}">${body}</button>`;
+    el.classList.remove('tiles');
+    el.innerHTML = `<div class="mt"></div><svg class="ml" role="img" aria-label="${live ? 'Deine Strecke bis jetzt' : 'Gelaufene Strecke'}"><g><path class="rc"/><path class="rt"/></g><circle class="ma"/><circle class="rs" r="6.5"/><circle class="re" r="6.5"/><circle class="me" r="8"/></svg><div class="mw"></div>
+      ${tilesOn() ? '<a class="mc" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" data-act="map-info">© OpenStreetMap-Mitwirkende</a>' : ''}
+      <div class="mz">${big ? btn('map-zoom', 'Näher', '+', 'data-d="1"') + btn('map-zoom', 'Weiter weg', '−', 'data-d="-1"') + btn('map-home', live ? 'Zurück zu meiner Position' : 'Ganze Strecke', live ? IC.here : IC.fit) : btn('map-open', 'Karte groß anzeigen', IC.big)}</div>${live && !big ? '<div class="mup"><b class="tn" id="r-up">–</b> Höhenmeter</div>' : ''}`;
+    this.box = el.querySelector('.mt'); this.svg = el.querySelector('.ml');
+    if (big) this.touch();
+    if (window.ResizeObserver) new ResizeObserver(() => { if (el.isConnected) this.refresh(); }).observe(el); // meldet auch die erste Größe
+    else this.refresh();
+  }
+  // Ausschnitt in Bildpunkten: k = Breite der Welt, l und t = linke obere Ecke, z = Stufe der Bilder, s = Kantenlänge eines Bildes
+  view() {
+    const W = this.el.clientWidth, H = this.el.clientHeight; if (!W || !H || this.x == null) return null;
+    const k = TILE * 2 ** this.z, z = clamp(Math.round(this.z), 3, 19);
+    return { W, H, k, l: this.x * k - W / 2, t: this.y * k - H / 2, z, s: k / 2 ** z };
+  }
+  center(lat, lon) { this.x = worldX(lon); this.y = worldY(lat); }
+  fit() { // ganze Strecke zeigen
+    const P = this.pts.filter(Boolean), W = this.el.clientWidth - 60, H = this.el.clientHeight - 64; if (!P.length || W < 1 || H < 1) return;
+    const X = P.map(p => worldX(p[1])), Y = P.map(p => worldY(p[0])), span = a => { let lo = 1, hi = 0; for (const v of a) { if (v < lo) lo = v; if (v > hi) hi = v; } return [(lo + hi) / 2, Math.max(hi - lo, 1e-9)]; };
+    const [x, w] = span(X), [y, h] = span(Y);
+    Object.assign(this, { x, y, z: clamp(Math.log2(Math.min(W / w, H / h) / TILE), 3, 17) });
+  }
+  refresh() { // neue Größe, wieder online, große Karte geschlossen
+    for (const [k, T] of this.tiles) if (T.state === 'bad') this.tiles.delete(k); // gleich noch einmal versuchen
+    if (!this.live && !this.moved) this.fit();
+    if (this.live && this.follow && this.me) this.center(this.me.lat, this.me.lon);
+    this.draw(); this.fill();
+  }
+  fix(g) { // neue Position
+    if (g.lat == null) { this.say(g.err || 'Suche GPS-Signal …'); return; }
+    if (this.me && g.acc > 100) return;
+    this.me = { lat: g.lat, lon: g.lon, acc: g.acc || 0 }; if (this.follow || this.x == null) this.center(g.lat, g.lon);
+    this.say(''); this.draw(); this.fill();
+  }
+  home() { this.follow = this.live; this.moved = false; this.z = 16; this.refresh(); }
+  step(d) { this.zoom(Math.round(this.z + d) - this.z); this.draw(); this.fill(); }
+  zoom(d, px, py) { // der Punkt unter den Fingern bleibt, wo er ist
+    const V = this.view(); if (!V) return;
+    const z = clamp(this.z + d, 3, 19), f = 1 / V.k - 1 / (TILE * 2 ** z);
+    this.x += ((px ?? V.W / 2) - V.W / 2) * f; this.y += ((py ?? V.H / 2) - V.H / 2) * f; this.z = z; this.moved = true;
+  }
+  say(t) { const w = this.el.querySelector('.mw'); if (w && w.textContent !== t) w.textContent = t; }
+  line() {
+    const R = TILE * 65536; let d = '', pen = false; this.n = this.pts.length; this.a = this.b = null;
+    for (const p of this.pts) {
+      if (!p) { pen = false; continue; }
+      const x = worldX(p[1]), y = worldY(p[0]); if (!this.a) { this.a = p; this.ox = x; this.oy = y; } this.b = p;
+      d += `${pen ? 'L' : 'M'}${((x - this.ox) * R).toFixed(2)},${((y - this.oy) * R).toFixed(2)}`; pen = true;
+    }
+    this.svg.querySelectorAll('path').forEach(e => e.setAttribute('d', d));
+  }
+  draw() {
+    const V = this.view(); if (!V) return;
+    for (const T of this.tiles.values()) {
+      const s = V.k / 2 ** T.z, a = Math.round(T.x * s - V.l), b = Math.round(T.y * s - V.t);
+      Object.assign(T.img.style, { width: Math.round((T.x + 1) * s - V.l) - a + 'px', height: Math.round((T.y + 1) * s - V.t) - b + 'px', transform: `translate3d(${a}px,${b}px,0)`, zIndex: T.z === V.z ? 2 : 1 });
+    }
+    if (this.n !== this.pts.length) this.line();
+    const put = (c, lat, lon, r) => { const e = this.svg.querySelector(c); e.style.display = lat == null ? 'none' : ''; if (lat == null) return; e.setAttribute('cx', (worldX(lon) * V.k - V.l).toFixed(1)); e.setAttribute('cy', (worldY(lat) * V.k - V.t).toFixed(1)); if (r != null) e.setAttribute('r', r.toFixed(1)); };
+    if (this.a) this.svg.querySelector('g').setAttribute('transform', `translate(${(this.ox * V.k - V.l).toFixed(2)} ${(this.oy * V.k - V.t).toFixed(2)}) scale(${V.k / (TILE * 65536)})`);
+    const A = this.a || [], B = !this.live && this.b || [], M = this.spot || this.me || {}, r = this.me ? this.me.acc / (40075017 * Math.cos(this.me.lat * Math.PI / 180) / V.k) : 0;
+    const near = B[0] != null && Math.hypot(worldX(A[1]) - worldX(B[1]), worldY(A[0]) - worldY(B[0])) * V.k < 9; // Runde: Start als Ring um das Ziel
+    put('.rs', A[0], A[1], near ? 11 : 6.5); put('.re', B[0], B[1]); put('.me', M.lat, M.lon); put('.ma', r > 14 ? this.me.lat : null, r > 14 ? this.me.lon : null, r);
+    const h = this.el.querySelector('[data-act="map-home"]'); if (h) h.classList.toggle('on', this.live ? this.follow : !this.moved);
+  }
+  soon() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); }); clearTimeout(this.idle); this.idle = setTimeout(() => this.fill(), 120); }
+  fill() { // nur was zu sehen ist, beim Schieben erst nach einer kurzen Pause
+    clearTimeout(this.idle); const V = this.view(); if (!V || !tilesOn() || !this.el.isConnected) return;
+    const n = 2 ** V.z, now = Date.now(); this.want = [];
+    for (let x = Math.max(0, Math.floor(V.l / V.s)); x < n && x * V.s < V.l + V.W; x++) for (let y = Math.max(0, Math.floor(V.t / V.s)); y < n && y * V.s < V.t + V.H; y++) {
+      const key = `${V.z}/${x}/${y}`, old = this.tiles.get(key); this.want.push(key);
+      if (old && !(old.state === 'bad' && now - old.at > 20000)) continue;
+      if (old) this.tiles.delete(key);
+      const img = new Image(), T = { z: V.z, x, y, img, at: now, state: '' }; this.tiles.set(key, T);
+      img.alt = ''; img.decoding = 'async'; img.draggable = false;
+      img.onload = () => { T.state = 'ok'; img.className = 'ok'; this.sweep(); };
+      img.onerror = () => { T.state = 'bad'; img.remove(); this.sweep(); };
+      img.src = `${TILE_URL}/${key}.png`; this.box.append(img);
+    }
+    this.draw(); this.sweep();
+  }
+  sweep() { // alte Bilder erst wegnehmen, wenn die neuen da sind
+    const W = this.want.map(k => this.tiles.get(k)), done = W.every(T => T && T.state), keep = new Set(this.want);
+    for (const [k, T] of this.tiles) if (!keep.has(k) && (done || this.tiles.size > 90)) { T.img.onload = T.img.onerror = null; if (!T.state) T.img.removeAttribute('src'); T.img.remove(); this.tiles.delete(k); }
+    this.el.classList.toggle('tiles', [...this.tiles.values()].some(T => T.state === 'ok'));
+    if (W.length) this.say(W.every(T => T && T.state === 'bad') ? 'Karte nicht erreichbar, nur deine Linie' : '');
+  }
+  touch() { // schieben mit einem Finger, zoomen mit zweien oder doppelt tippen
+    const el = this.el, P = new Map(); let g = null, tap = null, still = true;
+    const grip = () => { const a = [...P.values()]; return { x: mean(a.map(p => p[0])), y: mean(a.map(p => p[1])), r: a.length > 1 ? Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]) : 0 }; };
+    el.addEventListener('pointerdown', e => {
+      if (e.target.closest('button, a')) return;
+      try { el.setPointerCapture(e.pointerId); } catch (x) { /* egal */ }
+      if (!P.size) still = true; P.set(e.pointerId, [e.clientX, e.clientY]); if (P.size > 1) still = false; g = grip();
+    });
+    el.addEventListener('pointermove', e => {
+      if (!P.has(e.pointerId)) return;
+      P.set(e.pointerId, [e.clientX, e.clientY]); const b = grip(), V = this.view(), r = el.getBoundingClientRect(); if (!V) return;
+      if (still && Math.hypot(b.x - g.x, b.y - g.y) < 6) return;
+      still = false; const two = g.r && b.r;
+      if (!(this.follow && two)) { this.x -= (b.x - g.x) / V.k; this.y -= (b.y - g.y) / V.k; this.follow = false; this.moved = true; } // zwei Finger zoomen, ohne die Position zu verlieren
+      if (two) this.zoom(Math.log2(b.r / g.r), this.follow ? undefined : b.x - r.left, this.follow ? undefined : b.y - r.top);
+      g = b; this.soon();
+    });
+    const up = e => {
+      if (!P.delete(e.pointerId)) return;
+      if (P.size) { g = grip(); return; }
+      if (still && e.type === 'pointerup') {
+        const r = el.getBoundingClientRect(), t = { at: e.timeStamp, x: e.clientX, y: e.clientY };
+        if (tap && t.at - tap.at < 350 && Math.hypot(t.x - tap.x, t.y - tap.y) < 30) { this.zoom(1, this.follow ? undefined : t.x - r.left, this.follow ? undefined : t.y - r.top); this.draw(); tap = null; } else tap = t;
+      }
+      this.fill();
+    };
+    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  }
 }
+const MAP = {
+  small: null, big: null, // in der Seite und groß darüber
+  start() { const el = document.getElementById('r-map'), st = RUN.st; if (!el || !st) return; this.small = new TrackMap(el, st.pts, { live: true }); this.last(this.small); this.live(); },
+  last(m) { const p = RUN.gps.lat == null ? RUN.st.pts.filter(Boolean).pop() : null; if (p) m.fix({ lat: p[0], lon: p[1], acc: 10 }); }, // nach einer Unterbrechung: dort weiter, wo die Strecke endet
+  live() { const m = this.big || this.small; if (m && m.live && !POCKET.on && !document.hidden) m.fix(RUN.gps); },
+  show(el, pts) { if (!el) return; el.innerHTML = '<div class="map still" data-act="map-open"></div><div class="legend"><span><i class="sw" style="background:var(--good)"></i>Start</span><span><i class="sw" style="background:var(--paper)"></i>Ziel</span></div>'; this.small = new TrackMap(el.firstChild, pts); },
+  open() {
+    if (this.big || !this.small) return;
+    const m = this.small, d = document.createElement('div'), cell = (id, l) => `<div><div class="v tn" id="${id}">–</div><div class="l">${l}</div></div>`, back = `<button class="iconbtn" data-act="map-close" aria-label="Zurück">${IC.back}</button>`;
+    d.className = 'bigmap'; d.id = 'bigmap';
+    d.innerHTML = m.live
+      ? `<div class="bm-top" id="m-card">${back}<div class="bm-main"><div class="bm-label" id="m-label"></div>${RUN.st.segs ? '<div class="bar thin"><i id="m-bar"></i></div>' : ''}</div><div class="bm-big tn" id="m-big"></div></div><div class="map"></div>
+        <div class="bm-foot"><div class="bm-stats">${cell('m-time', 'Zeit') + cell('m-dist', 'Kilometer') + cell('m-cur', 'Aktuell /km') + cell('m-up', 'Höhenmeter')}</div><div class="run-ctrl" id="m-ctrl">${runCtrlHtml()}</div></div>`
+      : `<div class="bm-top">${back}<div class="tb-title">Strecke</div><div class="tb-right"></div></div><div class="map"></div>`;
+    document.body.appendChild(d); if (m.live) RUN.updateUI(); // erst die Texte, dann steht die Größe der Karte fest
+    this.big = new TrackMap(d.querySelector('.map'), m.pts, { live: m.live, big: true });
+    if (m.live) { this.last(this.big); this.live(); } else this.big.spot = m.spot;
+  },
+  close() { if (!this.big) return; clearTimeout(this.big.idle); this.big = null; const d = document.getElementById('bigmap'); if (d) d.remove(); this.refresh(); this.live(); },
+  refresh() { for (const m of [this.small, this.big]) if (m && m.el.isConnected) m.refresh(); },
+};
 async function loadRoute(id) {
-  const el = document.getElementById('route'); if (!el) return;
-  try { const pts = await Store.get('track:' + id); el.innerHTML = pts && pts.filter(Boolean).length > 1 ? routeSvg(pts) : '<div class="muted small">Keine Streckendaten.</div>'; }
-  catch (e) { el.innerHTML = '<div class="muted small">Strecke konnte nicht geladen werden.</div>'; }
+  const el = document.getElementById('route'), l = S.logs.find(x => x.id === id); if (!el || !l) return;
+  let pts = null; try { pts = await Store.get('track:' + id); } catch (e) { el.innerHTML = '<p class="muted small">Strecke konnte nicht geladen werden.</p>'; return; }
+  if (!el.isConnected) return;
+  if (!pts || pts.filter(Boolean).length < 2) el.innerHTML = '<p class="muted small">Keine Streckendaten.</p>'; else MAP.show(el, pts);
+  const box = document.getElementById('alt'); if (box) { const C = climbOf(pts || []); box.innerHTML = climbSection(l, C); if (C) bindAlt(C); }
+}
+
+/* Höhenmeter: Die Höhe aus dem GPS schwankt um einige Meter. Deshalb erst über 45 m Strecke mitteln, dann nur An- und Abstiege zählen,
+   die größer sind als das 1,5-Fache der Ungenauigkeit (tests/hoehe.js rechnet das mit nachgestelltem Rauschen nach). Pausen zählen nicht als Anstieg. */
+function climbOf(pts, acc = 6) {
+  const parts = [], reach = 45, need = clamp(acc * 1.5, 3, 15); let d = 0, q = null, part = null, n = 0;
+  for (const p of pts) {
+    if (!p) { q = part = null; continue; }
+    if (q) d += dist({ lat: q[0], lon: q[1] }, { lat: p[0], lon: p[1] });
+    q = p; if (p.length < 4) continue;
+    if (!part) parts.push(part = []);
+    part.push([d, p[3], p]); n++;
+  }
+  if (n < 10) return null;
+  const line = parts.map(P => P.map(([at, v, p], i) => {
+    let s = v * (reach + 1), w = reach + 1;
+    for (const dir of [-1, 1]) for (let j = i + dir; j >= 0 && j < P.length && Math.abs(P[j][0] - at) <= reach; j += dir) { const k = reach + 1 - Math.abs(P[j][0] - at); s += P[j][1] * k; w += k; }
+    return [at, s / w, p];
+  }));
+  let up = 0, down = 0, dir = 0, base = 0, ext = 0, lo = 0, hi = 0, off = 0, prev = null, top = -Infinity, low = Infinity;
+  for (const P of line) {
+    if (prev != null) off += prev - P[0][1]; else base = ext = lo = hi = P[0][1];
+    for (const [, v] of P) {
+      const a = v + off; top = Math.max(top, v); low = Math.min(low, v);
+      if (!dir) { lo = Math.min(lo, a); hi = Math.max(hi, a); if (a - lo >= need) { dir = 1; base = lo; ext = a; } else if (hi - a >= need) { dir = -1; base = hi; ext = a; } }
+      else if ((a - ext) * dir > 0) ext = a;
+      else if ((ext - a) * dir >= need) { if (dir > 0) up += ext - base; else down += base - ext; dir = -dir; base = ext; ext = a; }
+    }
+    prev = P[P.length - 1][1];
+  }
+  if (dir > 0) up += ext - base; if (dir < 0) down += base - ext;
+  return { up, down, top, low, line, len: d };
+}
+const climbText = st => {
+  const C = st.alt && st.alt.k ? climbOf(st.pts, st.alt.acc / st.alt.k) : null; if (!C) return '';
+  const u = Math.round(C.up), d = Math.round(C.down);
+  return `<p class="small muted" style="margin:6px 0 0">${u || d ? `Etwa ${u} Höhenmeter bergauf, ${d} bergab` : 'Flache Strecke, keine Höhenmeter'}</p>`;
+};
+function climbSection(l, C) {
+  return `<h2>Höhenmeter</h2><div class="grid3" style="margin-top:0">${big('Bergauf', fmtNum(l.up), 'm')}${big('Bergab', fmtNum(l.down || 0), 'm')}${C ? big('Höchster Punkt', fmtNum(Math.round(C.top)), 'm') : ''}</div>${C ? altChart(C) : ''}`;
+}
+const ALT = { W: 340, H: 150, l: 34, r: 8, t: 14, b: 22 };
+function altScale(C) { // mindestens 30 m hoch, sonst sieht flaches Gelände bergig aus
+  const step = [10, 20, 50, 100, 200, 500, 1000].find(s => Math.ceil(C.top / s) - Math.floor(C.low / s) <= 4) || 2000, lo = Math.floor(C.low / step) * step, hi = Math.max(Math.ceil(C.top / step) * step, lo + 3 * step), len = Math.max(C.len, 1), A = ALT;
+  return { step, lo, hi, X: d => A.l + d / len * (A.W - A.l - A.r), Y: v => A.H - A.b - (v - lo) / (hi - lo) * (A.H - A.t - A.b) };
+}
+function altChart(C) {
+  const A = ALT, Z = altScale(C), km = C.len / 1000, stepX = [0.2, 0.5, 1, 2, 5, 10, 20, 50].find(s => km / s <= 6) || 100, foot = A.H - A.b, all = C.line.reduce((a, P) => a + P.length, 0), every = Math.ceil(all / 300);
+  let g = '', d = '', f = '';
+  for (let v = Z.lo; v <= Z.hi; v += Z.step) g += `<line x1="${A.l}" x2="${A.W - A.r}" y1="${Z.Y(v).toFixed(1)}" y2="${Z.Y(v).toFixed(1)}" class="${v === Z.lo ? 'base' : 'grid'}"/><text x="${A.l - 6}" y="${(Z.Y(v) + 3.5).toFixed(1)}" class="ytick">${fmtNum(v)}</text>`;
+  for (let i = 0; i * stepX <= km + 1e-9; i++) g += `<text x="${Z.X(i * stepX * 1000).toFixed(1)}" y="${A.H - 6}" class="xtick">${fmtNum(i * stepX, stepX < 1 ? 1 : 0)}</text>`;
+  for (const P of C.line) {
+    const L = P.filter((x, i) => i % every === 0 || i === P.length - 1 || x[1] === C.top).map(x => `${Z.X(x[0]).toFixed(1)},${Z.Y(x[1]).toFixed(1)}`); if (L.length < 2) continue;
+    d += 'M' + L.join('L'); f += `M${Z.X(P[0][0]).toFixed(1)},${foot}L${L.join('L')}L${Z.X(P[P.length - 1][0]).toFixed(1)},${foot}Z`;
+  }
+  return `<div class="hrc"><div class="readout" id="alt-ro">Tippe auf die Linie für die Stelle auf der Karte.</div><svg viewBox="0 0 ${A.W} ${A.H}" class="chart" id="alt-svg" role="img" aria-label="Höhenprofil: tiefster Punkt ${Math.round(C.low)}, höchster Punkt ${Math.round(C.top)} Meter">${g}<path d="${f}" class="afill"/><path d="${d}" class="hline"/><line id="alt-x" class="cross" y1="${A.t}" y2="${foot}" x1="0" x2="0" visibility="hidden"/><circle id="alt-d" r="5" class="hdot" visibility="hidden"/></svg><div class="tiny muted">Meter Höhe, unten die Kilometer seit dem Start. Das GPS misst die Höhe nur ungefähr.</div></div>`;
+}
+function bindAlt(C) {
+  const svg = document.getElementById('alt-svg'), Z = altScale(C), all = C.line.flat(); if (!svg) return;
+  const show = e => {
+    const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * ALT.W, q = all.reduce((a, b) => (Math.abs(Z.X(b[0]) - x) < Math.abs(Z.X(a[0]) - x) ? b : a)), L = document.getElementById('alt-x'), D = document.getElementById('alt-d'), m = MAP.small;
+    L.setAttribute('x1', Z.X(q[0])); L.setAttribute('x2', Z.X(q[0])); D.setAttribute('cx', Z.X(q[0])); D.setAttribute('cy', Z.Y(q[1])); [L, D].forEach(el => el.setAttribute('visibility', 'visible'));
+    setHtml('alt-ro', `<b>${fmtNum(Math.round(q[1]))} m</b> bei Kilometer ${fmtNum(q[0] / 1000, 1)}`);
+    if (m && !m.live) { m.spot = { lat: q[2][0], lon: q[2][1] }; m.draw(); }
+  };
+  svg.addEventListener('pointerdown', show); svg.addEventListener('pointermove', e => { if (e.buttons || e.pointerType === 'mouse') show(e); });
 }
 function splitRows(splits) {
   const fast = Math.min(...splits);
@@ -1795,7 +2018,7 @@ VIEWS.log = function viewLog({ id }) {
   const isRun = l.type === 'run', d = new Date(l.date);
   const alt = l.type === 'alt';
   let html = topbar(isRun ? 'Lauf' : l.type === 'nacken' ? 'Nacken-Pause' : alt ? 'Anderer Sport' : 'Kraft-Einheit');
-  html += `<div class="card hero ${isRun ? 'k-run' : l.type === 'nacken' ? 'k-neck' : alt ? 'k-alt' : 'k-kraft'}"><div class="small muted">${fmtDate(d)}, ${fmtClock(d)} Uhr${l.manual ? ', nachgetragen' : ''}</div><h3 class="hero-title">${alt ? l.icon + ' ' : ''}${esc(l.title)}</h3>`;
+  html += `<div class="card hero ${isRun ? 'k-run' : l.type === 'nacken' ? 'k-neck' : alt ? 'k-alt' : 'k-kraft'}"><div class="small muted">${fmtDate(d)}, ${fmtClock(d)} Uhr${l.manual ? ', nachgetragen' : ''}</div><h3 class="hero-title">${alt ? esc(l.icon) + ' ' : ''}${esc(l.title)}</h3>`;
   html += alt
     ? `<div class="grid3">${big('Dauer', fmtDur(l.durationSec))}${big('Intensität', INT[l.intensity] || '–')}${l.distanceM ? big('Distanz', fmtKm(l.distanceM, 1), 'km') : big('Gefühl', FEEL[l.feel] ? FEEL[l.feel].e : '–')}</div>`
     : isRun
@@ -1807,9 +2030,10 @@ VIEWS.log = function viewLog({ id }) {
     if (it) html += `<div class="card"><div class="small muted">Zählt als Ersatz für</div><b>${esc(itemShort(it))}</b><div class="small muted">${fmtDate(it.date)}, Woche ${wkNo(it.w)}</div><button class="btn small ghost" style="margin-top:10px" data-act="alt-unlink" data-id="${l.id}">Nur als Bonus werten</button></div>`;
     else { const open = openItemsAround(d); html += `<div class="card"><b>Bonus-Einheit</b><p class="small muted" style="margin:4px 0 0">Zählt in Statistik und Abzeichen.${open.length ? ' Du kannst sie auch als Ersatz für eine offene Einheit dieser Woche werten.' : ''}</p>${open.length ? `<button class="btn small ghost" style="margin-top:10px" data-act="alt-link" data-id="${l.id}">${IC.swap} Als Ersatz werten</button>` : ''}</div>`; }
   }
-  if (isRun && l.hasTrack) html += `<div class="card route" id="route"><div class="muted small">Strecke wird geladen …</div></div>`;
+  if (isRun && l.hasTrack) html += `<div id="route"><p class="muted small">Strecke wird geladen …</p></div>`;
   if (isRun && l.splits && l.splits.length) html += `<h2>Kilometerzeiten</h2><div class="card">${splitRows(l.splits)}</div>`;
   if (isRun && l.maxContSec) html += `<p class="small muted">Längster Abschnitt ohne Gehpause: ${fmtMin(l.maxContSec)}</p>`;
+  if (isRun && l.up != null) html += `<div id="alt"></div>`;
   html += hrSection(l);
   if (l.sets && l.sets.length) {
     const ps = l.sets.filter(x => x.id === 'push'), rs = l.sets.filter(x => x.id === 'row');
@@ -1882,6 +2106,8 @@ function denseBlocks(P) {
   return out.map(b => ({ ...b, min: Math.round((b.b - b.a) / MINUTE) + 1 })).filter(b => b.min >= 8 && b.p.length >= b.min * 0.6);
 }
 // Nächte: Ruhepuls = Mittel des ruhigsten Drittels zwischen 0 und 6 Uhr, Schlaf = Minuten ohne Wachzeiten
+const REST_TOP = 110; // darüber stimmt die Messung nicht oder es gehört ärztlich abgeklärt, für den Plan taugt der Wert in keinem Fall
+const oddRest = v => (v ? `<div class="card note"><b>Ruhepuls ${v}? Miss bitte nach</b><p class="small muted" style="margin:6px 0 0">Das ist ungewöhnlich hoch, vielleicht misst die Uhr falsch. Leg zwei Finger ans Handgelenk, zähl 30 Sekunden und nimm mal zwei. Bleibt der Puls in Ruhe über 100, lass das ärztlich abklären. Kommen Brustschmerz, Atemnot oder starker Schwindel dazu, ruf die 112. Für den Plan zählt der Wert nicht.</p></div>` : '');
 function nightsOf(P, sleep) {
   const N = {}, by = {}, S1 = {};
   for (const [t, v] of P) { const d = new Date(t); if (d.getHours() < 6) (by[ymd(d)] = by[ymd(d)] || []).push(v); }
@@ -1891,6 +2117,7 @@ function nightsOf(P, sleep) {
     const x = S1[k] || (S1[k] = { s: 0, end: 0 }); x.s += Math.max(0, b - Math.max(a, x.end)); x.end = Math.max(x.end, b);
   }
   for (const [k, x] of Object.entries(S1)) if (x.s >= 60 * MINUTE) (N[k] = N[k] || {}).s = Math.round(x.s / MINUTE);
+  for (const n of Object.values(N)) if (n.r > REST_TOP) { n.odd = n.r; delete n.r; delete n.n; } // zu hoch, um wahr zu sein: zählt nicht als Ruhepuls
   return N;
 }
 const isTimed = l => !!l.timed || (!l.manual && l.type !== 'alt'); // genaue Uhrzeit bekannt
@@ -1990,7 +2217,9 @@ function hrRecheck(l) {
 const intOf = avg => { const z = hrScale(), f = z ? z.of(avg) : (avg - 60) / 125; return f < 0.5 ? 1 : f < 0.7 ? 2 : 3; };
 
 /* Übernehmen */
-async function applyWatch() {
+// Danach sollen die Werte nicht in der Zwischenablage liegen bleiben: mit einem Leerzeichen überschreiben. Das iPhone erlaubt es nur direkt beim Antippen
+async function wipeClipboard() { try { await navigator.clipboard.writeText(' '); return true; } catch (e) { return false; } }
+async function applyWatch(wiped) {
   const R = WATCH.res, W = S.watch; if (!R || R.err || R.busy) return;
   R.busy = true; const fresh = [];
   for (const h of R.hits) {
@@ -2000,7 +2229,8 @@ async function applyWatch() {
   }
   for (const [k, n] of Object.entries(R.nights)) {
     const o = W.days[k] || (W.days[k] = {});
-    if (n.r && n.n >= (o.n || 0)) { o.r = n.r; o.n = n.n; }
+    if (n.r && n.n >= (o.n || 0)) { o.r = n.r; o.n = n.n; delete o.odd; }
+    if (n.odd && !o.r) o.odd = n.odd;
     if (n.s && n.s >= (o.s || 0)) o.s = n.s;
   }
   for (const k of Object.keys(W.days).sort().slice(0, -120)) delete W.days[k];
@@ -2013,7 +2243,7 @@ async function applyWatch() {
   const one = fresh.filter(l => l.type === 'run').pop() || fresh[fresh.length - 1];
   if (one) go('log', { id: one.id }); else { render(); window.scrollTo(0, 0); }
   if (prog) openModal(`<h3>Plan bleibt, wie er war</h3><p class="muted">${esc(prog.why)}</p>${prog.plan.map(x => `<div class="li">${esc(x)}</div>`).join('')}<div class="modal-btns"><button class="btn primary" data-act="modal-close">Alles klar</button></div>`);
-  else toast(fresh.length ? `Puls für ${fresh.length === 1 ? 'eine Einheit' : fresh.length + ' Einheiten'} übernommen.` : 'Werte übernommen.');
+  else toast((fresh.length ? `Puls für ${fresh.length === 1 ? 'eine Einheit' : fresh.length + ' Einheiten'} übernommen.` : 'Werte übernommen.') + (await wiped ? ' Zwischenablage geleert.' : ''), 3200);
 }
 // Von der Uhr erkannte Einheit an einen neuen Eintrag hängen: genaue Uhrzeit und Puls
 async function takeSession(log, a) {
@@ -2061,15 +2291,16 @@ const SETUP = `<ol class="wsteps">
   <li><b>Kurzbefehl „${CUT}“ bauen</b><p>App „Kurzbefehle“, <b>+</b>, oben als Namen genau <b>${CUT}</b> eintragen. Dann drei Aktionen:</p>
     <div class="li"><b>Health-Messungen suchen</b><br><span class="small muted">Typ: Herzfrequenz. Startdatum: in den letzten 7 Tagen. Gruppieren nach: Minute.</span></div>
     <div class="li"><b>Text</b><br><span class="small muted">Zwei Zeilen, in jeder die Variable „Health-Messungen“. Tippe sie an und wähle oben „Wert“, unten „Startdatum“:</span><div class="wtext"><span>Health-Messungen: Wert</span><br><span>Health-Messungen: Startdatum</span></div></div>
-    <div class="li"><b>In die Zwischenablage kopieren</b></div></li>
+    <div class="li"><b>In die Zwischenablage kopieren</b><br><span class="small muted">Tippe in der Aktion auf den Pfeil und schalte „Nur lokal“ ein. Dann landen die Werte nicht auf deinen anderen Geräten.</span></div></li>
   <li><b>Ausprobieren</b><p>Tippe hier auf „Werte holen“. Beim ersten Mal fragt das iPhone nach dem Zugriff auf die Herzfrequenz: erlauben, 30 Tage reichen. Danach zurück zu „Läuft.“ und „Einfügen“.</p></li></ol>`;
 const TROUBLE = [
+  ['Die Uhr zeigt falsche Werte', 'Trag sie ein bis zwei Finger breit über dem Handgelenksknochen und so fest, dass sie nicht rutscht. Wisch den Sensor auf der Rückseite sauber. Hilft das nicht: Knopf 20 Sekunden halten, dann startet die Uhr neu. Stimmt der Puls danach immer noch nicht, kann nur der Withings-Kundendienst helfen. Hol so lange keine Werte in die App.'],
   ['Es kommen keine Werte an', 'Steht der Puls in der Health-App? Wenn nein, fehlt die Weitergabe in der Withings-App (Schritt 1). Wenn ja: iPhone-Einstellungen, Apps, Health, Datenzugriff & Geräte, Kurzbefehle und dort Herzfrequenz einschalten.'],
   ['Das letzte Training fehlt noch', 'Gleiche ab: Withings-App öffnen, kurz zur Health-App wechseln, zurück und auf der Startseite nach unten ziehen. Dann noch einmal „Werte holen“.'],
   ['Zu wenig Werte beim Training', 'Starte vor dem Training auf der Uhr den Trainingsmodus. Sonst misst sie nur etwa alle 10 Minuten. Stehen in der Health-App mehr Werte als hier, lass im Kurzbefehl das Gruppieren weg und hol nur die letzten 2 Tage.'],
   ['Der Kurzbefehl meldet zu viele Daten', 'iPhone-Einstellungen, Apps, Kurzbefehle, Erweitert: „Teilen großer Datenmengen erlauben“ einschalten.'],
   ['Danach von selbst zurück zu „Läuft.“', 'Häng im Kurzbefehl als letzte Aktion „URLs öffnen“ an und wähle als URL die „Kurzbefehleingabe“. Ohne sie tippst du oben links auf „Läuft.“.'],
-  ['Auch den Schlaf holen', `Häng drei Aktionen an: „Health-Messungen suchen“ (Typ: Schlaf, letzte 7 Tage), „Text“ und „In die Zwischenablage kopieren“. In diesen Text kommt untereinander:<span class="wtext" style="display:block"><span>Text</span><br>SCHLAFART<br><span>Health-Messungen: Wert</span><br>SCHLAFVON<br><span>Health-Messungen: Startdatum</span><br>SCHLAFBIS<br><span>Health-Messungen: Enddatum</span></span>Oben steht der Text mit dem Puls, darunter der Schlaf.`],
+  ['Auch den Schlaf holen', `Häng drei Aktionen an: „Health-Messungen suchen“ (Typ: Schlaf, letzte 7 Tage), „Text“ und „In die Zwischenablage kopieren“, wieder mit „Nur lokal“. In diesen Text kommt untereinander:<span class="wtext" style="display:block"><span>Text</span><br>SCHLAFART<br><span>Health-Messungen: Wert</span><br>SCHLAFVON<br><span>Health-Messungen: Startdatum</span><br>SCHLAFBIS<br><span>Health-Messungen: Enddatum</span></span>Oben steht der Text mit dem Puls, darunter der Schlaf.`],
 ];
 VIEWS.watch = function viewWatch() {
   const W = S.watch, P = S.profile, d = W.last ? new Date(W.last) : null, z = hrScale(), k = ymd(new Date()), n = W.days[k], base = restBase(k);
@@ -2078,13 +2309,13 @@ VIEWS.watch = function viewWatch() {
   let h = topbar('Withings-Uhr');
   if (!d) h += `<p class="muted">Deine Uhr misst Puls und Schlaf. Über Apple Health und einen Kurzbefehl kommen die Werte in die App. Sie bleiben auf deinem iPhone.</p><h2>Einmal einrichten</h2>${SETUP}<div class="card">${fetch}</div>`;
   else h += `<div class="card"><b>Zuletzt geholt: ${fmtDate(d)}, ${fmtClock(d)} Uhr</b><p class="small muted" style="margin:4px 0 14px">Vorher abgleichen: Withings-App öffnen, kurz zur Health-App wechseln, zurück und auf der Startseite nach unten ziehen.</p>${fetch}</div>`
-    + openSessions() + (n && n.r ? `<h2>Letzte Nacht</h2><div class="statnums">${n.s ? tile2('Ruhepuls', `${n.r}${base ? `<small>sonst ${base}</small>` : ''}`) + tile2('Schlaf', `${Math.floor(n.s / 60)}:${pad2(n.s % 60)}<small>Std.</small>`) : tile2('Ruhepuls', n.r) + tile2('Sonst üblich', base || '–')}</div>` : '');
+    + oddRest(n && n.odd) + openSessions() + (n && n.r ? `<h2>Letzte Nacht</h2><div class="statnums">${n.s ? tile2('Ruhepuls', `${n.r}${base ? `<small>sonst ${base}</small>` : ''}`) + tile2('Schlaf', `${Math.floor(n.s / 60)}:${pad2(n.s % 60)}<small>Std.</small>`) : tile2('Ruhepuls', n.r) + tile2('Sonst üblich', base || '–')}</div>` : '');
   h += `<h2>Pulsbereiche</h2><div class="card">${field('birthYear', 'Geburtsjahr', P.birthYear, 'z. B. 1985')}${field('hrMax', 'Maximalpuls (nur falls gemessen)', P.hrMax, maxGuess() ? `geschätzt ${maxGuess()}` : 'sonst leer lassen')}
     ${z ? `<div class="zlist">${ZONES.map(([name], i) => `<div><i style="background:var(--z${i + 1})"></i><span>${name}</span><b>${zoneSpan(z, i)}</b></div>`).join('')}</div><p class="small muted" style="margin:10px 0 0">Geschätzt aus Maximalpuls ${z.max} und Ruhepuls ${z.rest}${z.guess ? ' (Annahme, bis Nachtwerte da sind)' : ''}. Nimmst du Medikamente, die den Puls senken, passen die Bereiche nicht.</p>` : '<p class="small muted" style="margin:10px 0 0">Aus dem Geburtsjahr schätzt die App deine Belastungsbereiche.</p>'}
     ${toggleRow('hrAdapt', 'Puls beim Anpassen beachten', 'Ein lockerer Lauf mit hohem Puls macht den nächsten nicht schwerer', P.hrAdapt)}</div>`;
   if (d) h += `<h2>Einrichtung</h2><details class="help"><summary><b>Schritte noch einmal ansehen</b>${IC.next}</summary>${SETUP}</details>`; else h += '<h2>Fragen und Extras</h2>';
   h += TROUBLE.map(([t, b]) => `<details class="help"><summary><b>${t}</b>${IC.next}</summary><div class="small">${b}</div></details>`).join('');
-  h += `<h2>Versuch: Vibration</h2><div class="card">${toggleRow('buzz', 'Mitteilung bei jedem Laufabschnitt', 'Zeigt die Uhr sie an, vibriert sie beim Wechsel', P.buzz)}<p class="small muted">Dafür in der Withings-App unter Geräte, ScanWatch die Mitteilungen von „Läuft.“ einschalten. Ob die Uhr mitmacht, ist noch offen.</p><button class="btn small ghost" data-act="buzz-test">Jetzt testen</button></div>`;
+  h += `<h2>Versuch: Vibration</h2><div class="card">${toggleRow('buzz', 'Mitteilung bei jedem Laufabschnitt', 'Zeigt die Uhr sie an, vibriert sie beim Wechsel', P.buzz)}<p class="small muted">Dafür in der Withings-App unter Geräte, ScanWatch die Mitteilungen von „Läuft.“ einschalten. Ob die Uhr mitmacht, ist noch offen. Vibriert sie auch bei Anrufen nicht, liegt es an der Uhr oder an den Mitteilungen in der Withings-App.</p><button class="btn small ghost" data-act="buzz-test">Jetzt testen</button></div>`;
   if (W.on) h += `<button class="btn ghost" style="margin-top:22px" data-act="w-off">Uhr nicht mehr nutzen</button>`;
   return h;
 };
@@ -2101,15 +2332,15 @@ VIEWS.watchReview = function viewWatchReview() {
     return topbar('Werte von der Uhr') + `<div class="card note"><b>${t}</b><p class="small muted" style="margin:6px 0 0">${b}${R.more ? ` Angekommen sind ${R.more[0]} Werte und ${R.more[1]} Zeiten.` : ''}</p></div>${ex.length ? `<p class="small muted">So beginnt der eingefügte Text:</p><div class="wtext">${ex.map(esc).join('<br>')}</div>` : ''}
       <div class="stack"><button class="btn primary" data-act="w-ask">Noch einmal einfügen</button><button class="btn ghost" data-act="watch">Einrichtung ansehen</button></div>`;
   }
-  const row = (l, sub, val) => { const k = l.type === 'run' ? 'k-run' : l.type === 'nacken' ? 'k-neck' : l.type === 'alt' ? 'k-alt' : 'k-kraft', i = l.type === 'alt' ? `<span class="emo">${l.icon || '✨'}</span>` : l.type === 'run' ? IC.run : l.type === 'nacken' ? IC.neck : IC.kraft; return `<div class="item flat ${k}"><div class="item-ic">${i}</div><div class="item-main"><b>${esc(l.title)}</b><span>${sub}</span></div>${val ? `<span class="item-val">${val}</span>` : ''}</div>`; };
+  const row = (l, sub, val) => { const k = l.type === 'run' ? 'k-run' : l.type === 'nacken' ? 'k-neck' : l.type === 'alt' ? 'k-alt' : 'k-kraft', i = l.type === 'alt' ? `<span class="emo">${esc(l.icon || '✨')}</span>` : l.type === 'run' ? IC.run : l.type === 'nacken' ? IC.neck : IC.kraft; return `<div class="item flat ${k}"><div class="item-ic">${i}</div><div class="item-main"><b>${esc(l.title)}</b><span>${sub}</span></div>${val ? `<span class="item-val">${val}</span>` : ''}</div>`; };
   const k = ymd(new Date()), n = R.nights[k], bad = [...R.late.map(l => [l, `Werte reichen nur bis ${fmtClock(new Date(R.to))} Uhr`]), ...R.miss.map(l => [l, 'Zu wenig Werte. War der Trainingsmodus an?'])];
-  const any = R.hits.length || R.extra.length || Object.keys(R.nights).length, days = Object.keys(R.nights).length;
+  const any = R.hits.length || R.extra.length || Object.keys(R.nights).length, days = Object.values(R.nights).filter(x => !x.odd).length;
   return topbar('Werte von der Uhr') + `<p class="muted">${fmtNum(R.count)} Pulswerte vom ${fmtDay(new Date(R.from))} bis ${fmtDay(new Date(R.to))}, ${fmtClock(new Date(R.to))} Uhr.</p>
     ${R.hits.length ? `<h2>Zu deinen Einheiten</h2>${R.hits.map(h => { const v = h.p.map(x => x[1]); return row(h.l, `${fmtDate(new Date(h.a))}, ${fmtClock(new Date(h.a))} Uhr, max. ${Math.round(Math.max(...v))}`, `${Math.round(mean(v))}<small>Ø Puls</small>`); }).join('')}` : ''}
     ${R.extra.length ? `<h2>Noch nicht eingetragen</h2>${R.extra.map(o => sessionRow(o)).join('')}<p class="small muted" style="margin-top:10px">Nach dem Übernehmen kannst du ${R.extra.length > 1 ? 'sie' : 'das'} eintragen, zum Beispiel als Badminton.</p>` : ''}
     ${bad.length ? `<h2>Ohne Puls</h2>${bad.map(([l, t]) => row(l, `${fmtDate(new Date(l.date))}: ${t}`)).join('')}${R.late.length ? '<p class="small muted" style="margin-top:10px">Gleiche die Withings-App ab und hol die Werte dann noch einmal.</p>' : ''}` : ''}
     ${!R.hits.length && !R.extra.length && !bad.length ? `<div class="card"><b>${R.done ? 'Deine Einheiten sind schon auf dem neuesten Stand' : 'Kein Training gefunden'}</b>${R.done ? '' : '<p class="small muted" style="margin:6px 0 0">Der Weg funktioniert. Starte beim nächsten Training auf der Uhr den Trainingsmodus.</p>'}</div>` : ''}
-    ${days ? `<h2>Nächte</h2><p class="small muted">${n && n.r ? `Ruhepuls letzte Nacht ${n.r}. ` : ''}${n && n.s ? `Schlaf ${fmtMin(n.s * 60)}. ` : ''}Insgesamt ${days} ${days === 1 ? 'Nacht' : 'Nächte'} für deinen Vergleichswert.</p>` : ''}
+    ${oddRest(n && n.odd)}${days ? `<h2>Nächte</h2><p class="small muted">${n && n.r ? `Ruhepuls letzte Nacht ${n.r}. ` : ''}${n && n.s ? `Schlaf ${fmtMin(n.s * 60)}. ` : ''}Insgesamt ${days} ${days === 1 ? 'Nacht' : 'Nächte'} für deinen Vergleichswert.</p>` : ''}
     ${S.profile.birthYear || S.profile.hrMax ? '' : '<div class="card"><label class="field" style="margin:0"><span>Dein Geburtsjahr, für die Belastungsbereiche</span><input type="number" inputmode="numeric" class="input" placeholder="z. B. 1985" data-change="w-num" data-key="birthYear" data-quiet="1"></label></div>'}
     <div class="stack">${any ? `<button class="btn primary big" data-act="w-apply">${IC.check} Übernehmen</button>` : ''}<button class="btn ghost" data-act="w-drop">${any ? 'Verwerfen' : 'Zurück'}</button></div>`;
 };
@@ -2214,6 +2445,9 @@ VIEWS.more = function viewMore() {
     ${toggleRow('beeps', 'Signaltöne', 'Countdown und Wechsel-Pieptöne', p.beeps)}
     <button class="btn small ghost" style="margin-top:8px" data-act="test-voice">${IC.sound} Ansage testen</button>
   </div>
+  <h2>Karte</h2><div class="card">
+    ${toggleRow('map', 'Kartenbilder laden', 'Ausgeschaltet zeigt die App nur deine Linie', p.map)}
+    <p class="small muted" style="margin:8px 0 0">${MAP_PRIVACY}</p></div>
   <h2>Erinnerungen</h2><div class="card"><p class="small muted">Web-Apps können auf dem iPhone keine eigenen Erinnerungen planen. Exportiere deine Trainingstermine deshalb in den Kalender – mit Hinweis 30 Minuten vorher. Die Tage bleiben gleich, auch wenn sich der Inhalt anpasst. Wird der Plan länger, exportierst du einfach neu.</p>
     <label class="field"><span>Uhrzeit fürs Training</span><input type="time" class="input" value="${esc(p.remind)}" data-change="remind"></label>
     <button class="btn ghost" data-act="ics">${IC.cal} Termine in den Kalender exportieren</button></div>
@@ -2222,7 +2456,7 @@ VIEWS.more = function viewMore() {
     <button class="btn ghost" style="margin-top:8px" data-act="import">${IC.download} Sicherung einspielen</button>
     <button class="btn ghost danger" style="margin-top:8px" data-act="wipe">${IC.trash} Alle Daten löschen</button></div>
   <h2>Hilfe</h2>${HELP.map(h => `<details class="help"><summary><b>${h.t}</b>${IC.next}</summary>${h.b}</details>`).join('')}
-  <p class="tiny faint center" style="margin-top:20px">Läuft. ${APP_VERSION} – alle Daten bleiben auf deinem Gerät</p>`;
+  <p class="tiny faint center" style="margin-top:20px">Läuft. ${APP_VERSION} – deine Trainingsdaten bleiben auf deinem Gerät</p>`;
 };
 
 /* ------------------------------------------------------------------ */
@@ -2326,7 +2560,7 @@ const RUN = {
     const it = itemId ? findItem(itemId) : null, segs = test ? RUN_TEST : it ? parseRun(it.code) : null;
     this.st = { id: uid(), phase: 'ready', test: !!test, planItem: it ? it.id : null, title: test ? 'Lauf-Test' : it ? itemShort(it) : 'Freier Lauf', code: it ? it.code : null, name: it ? it.name : null,
       segs: segs ? segs.map(s => ({ ...s })) : null, total: segs ? segs.reduce((a, s) => a + s.s, 0) : 0,
-      startedAt: 0, resumedAt: 0, activeMs: 0, paused: false, pausedAt: 0, breaks: [], dist: 0, pts: [], last: null, recent: [], splits: [], lastSplitT: 0,
+      startedAt: 0, resumedAt: 0, activeMs: 0, paused: false, pausedAt: 0, breaks: [], dist: 0, pts: [], last: null, recent: [], splits: [], lastSplitT: 0, alt: null, up: null,
       segIdx: -1, beepMark: '', halfSaid: false, doneSaid: false, savedAt: 0 };
     this.gps = { acc: null, at: 0, err: null };
     this.startWatch(); Wake.on();
@@ -2345,24 +2579,28 @@ const RUN = {
     this.refreshGps();
   },
   onFix(p) {
-    const c = p.coords; this.gps.acc = c.accuracy; this.gps.at = Date.now(); this.gps.err = null;
+    const c = p.coords; Object.assign(this.gps, { acc: c.accuracy, at: Date.now(), err: null, lat: c.latitude, lon: c.longitude });
     const st = this.st;
-    if (st && st.phase === 'running' && !st.paused && c.accuracy <= 35) this.addPoint(c.latitude, c.longitude, c.accuracy);
+    if (st && st.phase === 'running' && !st.paused && c.accuracy <= 35) this.addPoint(c.latitude, c.longitude, c.accuracy, c.altitude, c.altitudeAccuracy);
     this.refreshGps();
   },
-  addPoint(lat, lon, acc) {
+  addPoint(lat, lon, acc, alt, altAcc) {
     const st = this.st, t = this.activeSec(), p = { lat, lon, t }, rec = [+lat.toFixed(6), +lon.toFixed(6), Math.round(t)];
-    if (!st.last) { st.last = p; st.pts.push(rec); return; }
+    const A = st.alt || (st.alt = { sum: 0, n: 0, acc: 0, k: 0 }); // Höhe: Mittel aller Messungen seit dem letzten Punkt
+    if (Number.isFinite(alt) && !(altAcc > 20)) { A.sum += alt; A.n++; A.acc += altAcc > 0 ? altAcc : 10; A.k++; }
+    if (A.n) rec.push(Math.round(A.sum / A.n * 10) / 10);
+    const add = () => { st.pts.push(rec); A.sum = A.n = 0; if (rec.length > 3) { const C = climbOf(st.pts, A.acc / A.k); if (C) st.up = C.up; } };
+    if (!st.last) { st.last = p; add(); return; }
     const d = dist(st.last, p), dt = t - st.last.t;
     if (d < Math.max(5, acc * 0.5)) return; // GPS-Zittern ignorieren
-    if (d / Math.max(dt, 0.5) > 7) { if (dt > 20) { st.last = p; st.pts.push(null, rec); } return; } // unplausibel schnell
+    if (d / Math.max(dt, 0.5) > 7) { if (dt > 20) { st.last = p; st.pts.push(null); add(); } return; } // unplausibel schnell
     const prev = st.dist; st.dist += d;
     while (st.dist >= (st.splits.length + 1) * 1000) {
       const target = (st.splits.length + 1) * 1000, tc = st.last.t + (target - prev) / d * dt;
       st.splits.push(Math.round(tc - st.lastSplitT)); st.lastSplitT = tc;
       if (S.profile.kmVoice) Voice.say(`Kilometer ${st.splits.length}. Zeit: ${sayDur(tc)}. Tempo: ${sayPace(st.splits[st.splits.length - 1])}.`, true);
     }
-    st.last = p; st.pts.push(rec);
+    st.last = p; add();
     st.recent.push({ d: st.dist, t });
     while (st.recent.length > 2 && t - st.recent[0].t > 40) st.recent.shift();
   },
@@ -2417,22 +2655,24 @@ const RUN = {
   updateUI() {
     const st = this.st; if (!st) return;
     const t = this.activeSec();
-    setNum('r-time', fmtDur(t)); setNum('r-dist', fmtKm(st.dist));
-    setNum('r-avg', st.dist >= 50 ? fmtPace(t / (st.dist / 1000)) : '–:–'); setNum('r-cur', fmtPace(this.curPace()));
-    let label = '', remain = '';
+    for (const x of ['r', 'm']) { // r = Zahlen, m = große Karte
+      setNum(x + '-time', fmtDur(t)); setNum(x + '-dist', fmtKm(st.dist)); setNum(x + '-cur', fmtPace(this.curPace())); setNum(x + '-up', st.up == null ? '–' : fmtNum(Math.round(st.up)));
+    }
+    setNum('r-avg', st.dist >= 50 ? fmtPace(t / (st.dist / 1000)) : '–:–');
+    let label = 'Freier Lauf', remain = fmtDur(t), part = 0;
     if (!st.segs) { setNum('r-big', fmtDur(t)); }
     else {
-      const info = segInfo(st.segs, t), card = document.getElementById('r-segcard');
+      const info = segInfo(st.segs, t), color = k => ['r-segcard', 'm-card'].forEach(id => { const el = document.getElementById(id); if (el) el.dataset.k = k; });
       if (info.idx < st.segs.length) {
         const s = st.segs[info.idx], nx = st.segs[info.idx + 1];
-        if (card) card.dataset.k = s.k;
+        color(s.k); part = (1 - info.remain / s.s) * 100;
         const up = st.test && info.idx === 1; // Test: Laufzeit zählt hoch
         label = s.label; remain = fmtDur(up ? t - info.start : Math.ceil(info.remain));
-        setText('r-seg-label', label); setNum('r-seg-remain', remain); setWidth('r-seg-bar', (1 - info.remain / s.s) * 100);
+        setText('r-seg-label', label); setNum('r-seg-remain', remain); setWidth('r-seg-bar', part);
         setText('r-next', up ? 'Locker genug, um in ganzen Sätzen zu sprechen. Nach 30 Minuten ist Schluss.' : nx ? `Danach: ${nx.label}${st.test ? '' : ` (${segMin(nx.s)})`}` : 'Danach: geschafft!');
       } else {
-        if (card) card.dataset.k = 'done';
-        label = 'Geschafft!'; remain = fmtDur(t);
+        color('done');
+        label = 'Geschafft!'; remain = fmtDur(t); part = 100;
         setText('r-seg-label', 'Geschafft. Läuft.'); setNum('r-seg-remain', fmtDur(t)); setWidth('r-seg-bar', 100);
         setText('r-next', st.test ? 'Tippe auf Beenden, dann siehst du dein Ergebnis.' : 'Du kannst jetzt beenden – oder einfach weiterlaufen.');
       }
@@ -2440,6 +2680,7 @@ const RUN = {
       setText('r-total-text', `${fmtDur(Math.min(t, st.total))} von ${fmtDur(st.total)}`);
       setText('r-total-left', t < st.total ? `noch ${fmtDur(st.total - t)}` : 'Plan erfüllt ✓');
     }
+    setText('m-label', st.paused ? 'Pausiert' : label.split(':')[0]); setNum('m-big', remain); setWidth('m-bar', part);
     document.body.classList.toggle('paused', !!st.paused);
     if (POCKET.on) {
       setNum('p-time', st.segs ? remain : fmtDur(t));
@@ -2451,6 +2692,7 @@ const RUN = {
     const box = document.getElementById('gpsbox'); if (box) box.innerHTML = gpsBoxHtml();
     const pill = document.getElementById('r-gps');
     if (pill) { const q = gpsQuality(); pill.className = 'gpspill ' + q.cls; pill.textContent = q.short; }
+    MAP.live();
   },
   pause() {
     const st = this.st; if (!st || st.paused || st.phase !== 'running') return;
@@ -2464,7 +2706,7 @@ const RUN = {
     st.paused = false; st.pausedAt = 0; st.resumedAt = Date.now();
     Voice.say('Weiter geht’s.'); this.persist(); this.updateCtrl(); this.updateUI();
   },
-  updateCtrl() { const c = document.getElementById('r-ctrl'); if (c) c.innerHTML = runCtrlHtml(); },
+  updateCtrl() { setHtml('r-ctrl', runCtrlHtml()); setHtml('m-ctrl', runCtrlHtml()); },
   testNext() { // Lauf-Test: Aufwärmen vorzeitig beenden bzw. Laufteil stoppen
     const st = this.st; if (!st || !st.test || st.phase !== 'running') return;
     const info = segInfo(st.segs, this.activeSec()); if (info.idx > 1) return;
@@ -2482,7 +2724,7 @@ const RUN = {
     const st = this.st; if (!st) return;
     if (!st.paused && st.resumedAt) st.activeMs += Date.now() - st.resumedAt;
     st.paused = true; st.resumedAt = 0; st.phase = 'done'; st.endedAt = Date.now();
-    clearInterval(this.timer); this.timer = null; this.stopWatch(); Wake.off(); POCKET.close();
+    clearInterval(this.timer); this.timer = null; this.stopWatch(); Wake.off(); POCKET.close(); MAP.close();
     document.body.classList.remove('paused');
     this.persist(); this.preset(); replace('runSummary');
   },
@@ -2494,7 +2736,7 @@ const RUN = {
   persist() { const st = this.st; if (!st) return; st.savedAt = Date.now(); try { localStorage.setItem('activeRun', JSON.stringify(st)); } catch (e) { /* voll */ } },
   clear() {
     clearInterval(this.timer); clearInterval(this.cdTimer); this.timer = this.cdTimer = null;
-    this.stopWatch(); Wake.off(); POCKET.close(); this.st = null; document.body.classList.remove('paused');
+    this.stopWatch(); Wake.off(); POCKET.close(); MAP.close(); this.st = null; document.body.classList.remove('paused');
     try { localStorage.removeItem('activeRun'); } catch (e) { /* egal */ }
   },
   async save() {
@@ -2508,6 +2750,8 @@ const RUN = {
       plannedSec: st.test ? 0 : st.total, feel: UIF.feel, note: noteEl ? noteEl.value.trim() : '', hasTrack: nPts > 1 };
     if (st.breaks && st.breaks.length) log.breaks = st.breaks; // [Trainingssekunde, Länge der Pause]
     log.elapsedSec = Math.round(t + (st.breaks || []).reduce((a, x) => a + x[1], 0));
+    const C = st.alt && st.alt.k ? climbOf(st.pts, st.alt.acc / st.alt.k) : null;
+    if (C) { log.up = Math.round(C.up); log.down = Math.round(C.down); } // Höhenmeter
     if (st.test) log.test = true;
     if (st.planItem && st.segs) log.result = UIF.result;
     if (log.hasTrack) { try { await Store.set('track:' + log.id, st.pts); } catch (e) { log.hasTrack = false; } }
@@ -2543,7 +2787,7 @@ VIEWS.runReady = function viewRunReady() {
 };
 VIEWS.running = function viewRunning() {
   const st = RUN.st, free = !st.segs;
-  return `<div class="run-top"><div class="ellip">${esc(st.title)}</div><span class="gpspill" id="r-gps">GPS …</span><button class="iconbtn" data-act="pocket" aria-label="Taschenmodus">${IC.lock}</button></div>
+  return `<div class="runbox"><div class="run-top"><div class="ellip">${esc(st.title)}</div><span class="gpspill" id="r-gps">GPS …</span><button class="iconbtn" data-act="pocket" aria-label="Taschenmodus">${IC.lock}</button></div>
     ${free ? `<div class="free-time tn" id="r-big">0:00</div>` : `<div class="segcard" id="r-segcard"><div class="seg-label" id="r-seg-label">Bereit</div><div class="seg-time tn" id="r-seg-remain">0:00</div><div class="bar thin"><i id="r-seg-bar"></i></div><div class="small seg-next" id="r-next"></div></div>`}
     <div class="statgrid">
       <div class="stat"><div class="v tn" id="r-time">0:00</div><div class="l">Zeit</div></div>
@@ -2552,7 +2796,8 @@ VIEWS.running = function viewRunning() {
       <div class="stat"><div class="v tn" id="r-cur">–:–</div><div class="l">Aktuell /km</div></div>
     </div>
     ${free || st.test ? '' : `<div class="total"><div class="bar k-run"><i id="r-total-bar"></i></div><div class="small muted spread"><span id="r-total-text"></span><span id="r-total-left"></span></div></div>`}
-    <div class="run-ctrl" id="r-ctrl">${runCtrlHtml()}</div>
+    <div class="map" id="r-map" data-act="map-open"></div>
+    <div class="run-ctrl" id="r-ctrl">${runCtrlHtml()}</div></div>
     ${st.phase === 'countdown' ? '<div class="countdown num" id="r-count">3</div>' : ''}`;
 };
 VIEWS.runSummary = function viewRunSummary() {
@@ -2568,8 +2813,8 @@ VIEWS.runSummary = function viewRunSummary() {
   let html = `<header class="topbar"><div class="tb-left"></div><div class="tb-title">Geschafft!</div><div class="tb-right"></div></header>
     <div class="card hero k-run"><h3 class="hero-title">${esc(st.title)}</h3>
     <div class="grid3">${big('Distanz', hasDist ? fmtKm(st.dist) : '–', 'km')}${big('Zeit', fmtDur(t))}${big('Ø Pace', hasDist ? fmtPace(t / (st.dist / 1000)) : '–:–', '/km')}</div>
-    ${st.segs ? `<p class="small muted" style="margin:10px 0 0">${Math.min(100, Math.round(t / st.total * 100))} % des geplanten Ablaufs</p>` : ''}</div>`;
-  if (st.pts.filter(Boolean).length > 1) html += `<div class="card route">${routeSvg(st.pts)}</div>`;
+    ${st.segs ? `<p class="small muted" style="margin:10px 0 0">${Math.min(100, Math.round(t / st.total * 100))} % des geplanten Ablaufs</p>` : ''}${climbText(st)}</div>`;
+  if (st.pts.filter(Boolean).length > 1) html += '<div id="route"></div>';
   if (st.splits.length) html += `<div class="card">${splitRows(st.splits)}</div>`;
   if (!hasDist) html += `<div class="card"><label class="field" style="margin:0"><span>Distanz nachtragen in km (optional)</span><input type="text" inputmode="decimal" class="input" id="sum-km" placeholder="z. B. 3,2"></label><p class="tiny muted" style="margin:8px 0 0">Ohne GPS wurde nur die Zeit gemessen.</p></div>`;
   html += (st.planItem && st.segs ? resultPicker(st.code) : '') + feelPicker() + (st.planItem ? adaptNote('Danach richtet sich dein nächster Lauf.') : '') + `<textarea class="input" id="sum-note" rows="2" placeholder="Notiz (optional) – Wetter, Strecke, wie es lief"></textarea>
@@ -2598,7 +2843,7 @@ const POCKET = {
     d.addEventListener('contextmenu', e => e.preventDefault());
     RUN.updateUI();
   },
-  close() { this.on = false; const d = document.getElementById('pocket'); if (d) d.remove(); },
+  close() { this.on = false; const d = document.getElementById('pocket'); if (d) { d.remove(); MAP.live(); } },
 };
 
 /* ------------------------------------------------------------------ */
@@ -2902,20 +3147,125 @@ async function exportBackup() {
   const ok = await shareFile(`laeuft-sicherung-${ymd(new Date())}.json`, 'application/json', JSON.stringify(data));
   if (ok) { S.meta.lastBackup = new Date().toISOString(); save(); render(); toast('Sicherung erstellt ✓'); }
 }
-function importBackup(file) {
-  const r = new FileReader();
-  r.onload = async () => {
-    let data;
-    try { data = JSON.parse(r.result); if (data.app !== 'dranbleiben' || !data.state) throw new Error('falsch'); }
-    catch (e) { toast('Diese Datei ist keine Sicherung von Läuft.'); return; }
-    const v = await ask('Sicherung einspielen?', `Die Sicherung vom ${esc(fmtDate(new Date(data.exported)))} ersetzt alle aktuellen Daten auf diesem Gerät.`, [{ label: 'Einspielen', value: true, cls: 'primary' }, { label: 'Abbrechen', value: false, cls: 'ghost' }]);
-    if (!v) return;
-    S = migrate(data.state);
-    await saveNow();
-    for (const [k, val] of Object.entries(data.tracks || {})) await Store.set(k, val);
-    toast('Sicherung eingespielt ✓'); home();
+/* ------------------------------------------------------------------ */
+/* Sicherung prüfen                                                    */
+/* ------------------------------------------------------------------ */
+// Aus einer Datei kommt nur, was die App kennt. Jede Prüfung gibt den Wert zurück oder undefined:
+// Unbekannte Felder fallen weg, kaputte Einträge werden ausgelassen, ohne gültigen Plan gilt die ganze Datei als beschädigt.
+// Neues Feld in S? Dann auch hier eintragen, sonst fehlt es nach dem Einspielen (tests/test_sicherung.py prüft das).
+const checkState = (() => {
+  const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  const num = (lo, hi) => v => (typeof v === 'number' && v >= lo && v <= hi ? v : undefined);
+  const int = (lo, hi) => v => (Number.isInteger(v) ? num(lo, hi)(v) : undefined);
+  const bool = v => (typeof v === 'boolean' ? v : undefined);
+  const text = max => v => (typeof v === 'string' ? v.slice(0, max) : undefined);
+  const like = re => v => (typeof v === 'string' && re.test(v) ? v : undefined);
+  const one = (...allowed) => v => (allowed.includes(v) ? v : undefined);
+  const nil = f => v => (v === null ? null : f(v)); // darf auch leer sein
+  const obj = (fields, ...need) => v => { // need = Pflichtfelder
+    if (!isObj(v)) return undefined;
+    const o = {};
+    for (const k of Object.keys(fields)) { const x = Object.hasOwn(v, k) ? fields[k](v[k]) : undefined; if (x !== undefined) o[k] = x; }
+    return need.every(k => o[k] !== undefined) ? o : undefined;
   };
-  r.readAsText(file);
+  const list = (f, max) => v => (Array.isArray(v) ? v.slice(-max).map(x => f(x)).filter(x => x !== undefined) : undefined); // lässt kaputte Einträge aus
+  const all = (f, max) => v => { const o = list(f, max)(v); return o && o.length && o.length === v.length ? o : undefined; }; // jeder Eintrag muss stimmen
+  const map = (key, f) => v => {
+    if (!isObj(v)) return undefined;
+    const o = {};
+    for (const k of Object.keys(v)) { const x = k === '__proto__' || key(k) === undefined ? undefined : f(v[k]); if (x !== undefined) o[k] = x; }
+    return o;
+  };
+  const pair = (a, b) => v => (Array.isArray(v) && v.length === 2 && a(v[0]) !== undefined && b(v[1]) !== undefined ? [v[0], v[1]] : undefined);
+
+  const id = like(/^[\w.-]{1,60}$/), item = like(/^[\w.-]{1,60}:\d{1,3}:\d{1,3}$/), yes = one(true);
+  const isoLike = like(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/), iso = v => (isoLike(v) && Date.parse(v) ? v : undefined);
+  const day = like(/^[12]\d{3}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/), wd = int(0, 6), ms = num(0, 1e14), sec = num(0, 1e7), count = int(0, 1e5), half = num(0, 100), pulse = num(20, 260);
+  const level = one(...Object.keys(LEVELS)), week = int(0, Math.min(...Object.values(LEVELS).map(l => l.weeks.length)) - 1), push = int(0, PUSH_LEVELS.length - 1);
+  const code = v => { // Lauf-Ablauf wie 'w5|8x(r1,w2)|w5'
+    if (typeof v !== 'string' || v.length > 200) return undefined;
+    if (!v.split('|').every(p => { const m = /^\d{1,2}x\(([^()]+)\)$/.exec(p); return (m ? m[1].split(',') : [p]).every(t => /^[wrjf]\d{1,3}(\.\d{1,2})?$/.test(t)); })) return undefined;
+    const segs = parseRun(v); return segs.length && segs.length <= 200 && segs.every(s => s.s > 0) ? v : undefined;
+  };
+  const tweak = v => obj({ code, name: nil(text(120)), why: text(300) }, 'code')(v) || obj({ light: yes, why: text(300) }, 'light')(v);
+  const tweaks = map(item, tweak), weekSeq = all(week, 300), adj = map(one(...Object.keys(EX)), int(ADJ_MIN, ADJ_MAX));
+
+  const plan = v => {
+    const p = obj({ id, level, start: day, days: all(wd, 7), assign: map(like(/^[0-6]$/), one('run', 'kraft')), weekSeq, offset: count, tweaks, rev: int(0, 1e9), created: iso }, 'id', 'level', 'start', 'days', 'weekSeq')(v);
+    if (!p || new Set(p.days).size !== p.days.length) return undefined;
+    if (!p.assign || p.days.some(d => !p.assign[d])) p.assign = assignDays(p.days);
+    return p;
+  };
+  const profile = obj({ voice: bool, beeps: bool, kmVoice: bool, adapt: bool, hrAdapt: bool, buzz: bool, map: bool, remind: like(/^([01]\d|2[0-3]):[0-5]\d$/), level, days: all(wd, 7), pushLevel: nil(push),
+    hrMax: v => one(0)(v) ?? int(120, 230)(v), birthYear: v => one(0)(v) ?? int(1900, 2100)(v) });
+
+  const pts = all(pair(count, pulse), 5000), hr = obj({ pts, avg: pulse, max: pulse, at: iso, run: pulse, n: count, v: num(0, 1000), mix: bool }, 'pts', 'avg', 'max');
+  const setOf = obj({ id: one('push', 'row'), lvl: push, lo: count, hi: count, reps: count }, 'id', 'lo', 'hi', 'reps'), oneSet = v => { const x = setOf(v); return x && (x.id === 'row' || x.lvl != null) ? x : undefined; };
+  const sport = v => (SPORTS.some(x => x.id === v) ? v : like(/^custom:[^]{1,60}$/)(v)), icon = like(/^[^<>&"'\w\s]{1,12}$/);
+  const logOf = obj({ id, type: one('run', 'kraft', 'nacken', 'alt'), date: iso, title: text(200), note: text(20000), planItem: nil(item), feel: int(1, 5), durationSec: sec, elapsedSec: sec, manual: bool, timed: bool, test: bool, hr,
+    code: nil(code), distanceM: sec, plannedSec: sec, maxContSec: sec, hasTrack: bool, result: one('all', 'walk', 'no'), splits: list(num(1, 1e5), 1000), breaks: list(pair(sec, sec), 1000), up: num(0, 2e4), down: num(0, 2e4), // Lauf
+    variant: one(...Object.keys(KRAFT)), exercises: count, exTotal: count, sets: list(oneSet, 100), // Kraft und Nacken
+    sport, sportName: text(100), icon, intensity: int(1, 3) }, 'id', 'type', 'date'); // anderer Sport
+  const log = v => { const l = logOf(v); if (l && l.type === 'alt' && !l.icon) l.icon = '✨'; return l; };
+
+  const kind = one('run', 'kraft'), few = nil(int(0, 99)), val = nil(count), q = obj({ cont: few, freq: few, sport: few, push: nil(push), plank: val, pain: list(one(...ASK.pain.o.map(x => x[1])), 9), med: few });
+  const snap = obj({ planId: id, weekSeq, tweaks, adj, push: nil(push), meta: obj({ runHard: half, runEasy: half, lastSkip: ms, levelDown: nil(id), pushMiss: count, pushUps: count }) }, 'planId', 'weekSeq', 'tweaks', 'adj', 'meta');
+  const state = obj({ // S.ob fehlt mit Absicht: Eine angefangene Einrichtung kommt in Sicherungen nicht vor
+    profile: nil(profile), plan: nil(plan), adj,
+    items: map(item, obj({ status: one('done', 'replaced', 'skipped'), log: id, at: iso, code: nil(code), name: nil(text(120)) }, 'status')),
+    logs: list(log, 1e5),
+    badges: map(one(...BADGES.map(b => b.id)), iso),
+    changes: list(obj({ id, at: iso, kind, why: text(300), lines: list(text(300), 50), snap, log: id }, 'at', 'why', 'lines'), 30),
+    tests: list(obj({ id, at: iso, kind, contSec: sec, distM: sec, feel: int(1, 5), push: val, table: val, plank: val, side: val, neck: val }, 'id', 'at', 'kind'), 1000),
+    assess: nil(obj({ at: iso, source: text(80), level, idx: week, push, plank: int(ADJ_MIN, ADJ_MAX), q }, 'at', 'level', 'q')),
+    watch: obj({ on: bool, last: nil(iso), until: ms, days: map(day, obj({ r: num(20, 150), n: count, s: count, odd: pulse })), open: list(obj({ a: ms, min: count, avg: pulse, max: pulse, pts }, 'a', 'min', 'avg', 'max', 'pts'), 20), skip: map(like(/^\d{1,16}$/), yes), maxSeen: num(0, 260) }),
+    meta: obj({ created: iso, lastBackup: nil(iso), streakCarry: count, bestStreak: count, dismissed: map(like(/^[\w.:-]{1,120}$/), yes), installHidden: bool, altRecent: list(sport, 6),
+      pushMiss: count, pushUps: count, runHard: half, runEasy: half, lastSkip: ms, levelDown: nil(id) }),
+  }, 'logs');
+  return raw => {
+    const s = state(raw); if (!s || (raw.plan != null && !(s.plan && s.profile))) return null;
+    return migrate({ ...s, v: 1 });
+  };
+})();
+// Strecke: Punkte [Breite, Länge, Sekunde, Höhe], null = Lücke. Die Höhe gibt es ab 1.6.0 und nur, wenn das GPS sie liefert
+const checkTrack = t => (Array.isArray(t) ? t.slice(0, 2e5).filter(p => p === null || (Array.isArray(p) && p.length >= 2 && p.length <= 4 && p.every(Number.isFinite) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180 && !(Math.abs(p[3]) > 1e4))) : []);
+// Probeweise anzeigen: Was hier scheitert, würde die App nach dem Einspielen lahmlegen
+function canShow(state) {
+  const keep = [S, SET.draft];
+  try {
+    S = state; SET.draft = null; _sched = { key: '', val: [] };
+    if (!S.plan) return true; // ohne Plan kommt nur die Einrichtung, sie braucht nichts aus der Datei
+    for (const v of ['today', 'plan', 'stats', 'more', 'watch', 'tests']) VIEWS[v]({});
+    for (const l of S.logs) VIEWS.log({ id: l.id });
+    for (const i of schedule().flatMap(w => w.items)) VIEWS.item({ id: i.id });
+    return true;
+  } catch (e) { return false; } finally { [S, SET.draft] = keep; _sched = { key: '', val: [] }; }
+}
+// Ergebnis: geprüfter Zustand, Strecken dazu und Zahl der ausgelassenen Einheiten – oder null, wenn die Datei beschädigt ist
+function checkBackup(data) {
+  const state = checkState(data.state); if (!state || !canShow(state)) return null;
+  const T = data.tracks && typeof data.tracks === 'object' ? data.tracks : {}, tracks = [];
+  for (const l of state.logs) { const k = 'track:' + l.id, t = l.type === 'run' && Object.hasOwn(T, k) ? checkTrack(T[k]) : []; if (t.length > 1) tracks.push([k, t]); }
+  return { state, tracks, lost: data.state.logs.length - state.logs.length };
+}
+const newerThanApp = v => { const a = String(v || '').split('.').map(Number), b = APP_VERSION.split('.').map(Number), i = b.findIndex((x, j) => (a[j] || 0) !== x); return i >= 0 && (a[i] || 0) > b[i]; };
+async function importBackup(file) {
+  const no = t => { openModal(`<h3>Nicht eingespielt</h3><p class="muted">${t} Deine Daten bleiben, wie sie sind.</p><div class="modal-btns"><button class="btn primary" data-act="modal-close">Alles klar</button></div>`); };
+  if (file.size > 2e8) { no('Die Datei ist zu groß für eine Sicherung von Läuft.'); return; }
+  let data = null; try { data = JSON.parse(await file.text()); } catch (e) { /* unlesbar oder abgeschnitten */ }
+  if (!data || data.app !== 'dranbleiben' || !data.state) { no('Das ist keine vollständige Sicherung von Läuft.'); return; }
+  if (newerThanApp(data.version)) { no('Die Sicherung kommt aus einer neueren Version. Aktualisiere zuerst die App.'); return; }
+  const B = checkBackup(data);
+  if (!B) { no('Die Sicherung ist beschädigt.'); return; }
+  const n = B.state.logs.length, d = new Date(data.exported), from = isNaN(d) ? '' : ` vom ${fmtDate(d)}`;
+  const v = await ask('Sicherung einspielen?', `Die Sicherung${from} mit ${n} ${n === 1 ? 'Einheit' : 'Einheiten'} ersetzt alle aktuellen Daten auf diesem Gerät.${B.lost ? ` ${B.lost} ${B.lost === 1 ? 'beschädigter Eintrag wird' : 'beschädigte Einträge werden'} ausgelassen.` : ''}`, [{ label: 'Einspielen', value: true, cls: 'primary' }, { label: 'Abbrechen', value: false, cls: 'ghost' }]);
+  if (!v) return;
+  clearTimeout(saveT); saveT = 0;
+  try { await Store.replace([['state', B.state], ...B.tracks]); }
+  catch (e) { save(); no('Das Speichern hat nicht geklappt.'); return; }
+  S = B.state; SET.draft = null; _sched = { key: '', val: [] };
+  if (!S.plan) Object.assign(OB, OB0());
+  toast('Sicherung eingespielt ✓'); home();
 }
 const icsEsc = s => String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
 function foldIcs(line) {
@@ -3109,6 +3459,11 @@ const ACT = {
   'run-save': () => RUN.save(),
   'run-discard': () => RUN.discard(),
   pocket: () => POCKET.open(),
+  'map-open': () => MAP.open(),
+  'map-close': () => MAP.close(),
+  'map-zoom': ({ d }) => MAP.big && MAP.big.step(+d),
+  'map-home': () => MAP.big && MAP.big.home(),
+  'map-info': () => openModal(`<h3>Karte von OpenStreetMap</h3><p class="muted">Viele Freiwillige zeichnen diese Karte. Die Daten stehen unter der Open Database License.</p><p class="muted">${MAP_PRIVACY}</p><div class="modal-btns"><a class="btn" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">Quelle und Lizenz ansehen</a><a class="btn" href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">Fehler in der Karte melden</a><button class="btn primary" data-act="modal-close">Zurück</button></div>${RUN.st && RUN.st.phase === 'running' ? '<p class="small muted" style="margin:12px 0 0">Beide Links verlassen die App. Öffne sie lieber nach dem Lauf, sonst fehlt dir ein Stück Strecke.</p>' : ''}`),
   'gps-help': () => openModal(`<h3>${HELP[1].t}</h3>${HELP[1].b}<div class="modal-btns"><button class="btn primary" data-act="modal-close">Verstanden</button></div>`),
   feel: ({ v }) => { UIF.feel = +v; $$('.feel-pick button').forEach(b => b.classList.toggle('on', +b.dataset.v === UIF.feel)); },
   'k-cancel': () => KP.cancel(),
@@ -3193,7 +3548,7 @@ const ACT = {
   'w-hand': () => pasteDialog(true),
   'w-paste': async () => { let t = null; try { t = await navigator.clipboard.readText(); } catch (e) { /* nicht erlaubt */ } if (t == null) pasteDialog(true); else takeText(t); },
   'w-text': () => { const el = document.getElementById('w-text'); if (el) takeText(el.value); },
-  'w-apply': () => applyWatch(),
+  'w-apply': () => applyWatch(wipeClipboard()),
   'w-drop': () => { WATCH.res = null; back(); },
   'w-off': () => { S.watch.on = false; S.watch.open = []; save(); back(); toast('Erinnerungen an die Uhr sind aus. Deine Pulswerte bleiben.'); },
   'w-open': ({ a }) => {
@@ -3294,7 +3649,8 @@ async function init() {
   Voice.init();
   render();
   recoverRun().then(watchBack);
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  // update(): bei jedem Start selbst nach einer neuen Version sehen, Safari tut es bei Apps auf dem Home-Bildschirm nicht verlässlich
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') { if (saveT) saveNow(); return; }
     const v = current().view;
@@ -3302,5 +3658,6 @@ async function init() {
     watchBack();
   });
   window.addEventListener('pagehide', () => { if (saveT) saveNow(); if (RUN.st) RUN.persist(); });
+  for (const ev of ['resize', 'online']) window.addEventListener(ev, () => MAP.refresh());
 }
 init();

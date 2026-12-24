@@ -1,4 +1,4 @@
-/* Läuft. – Design „Startnummer bei Nacht“
+/* Läuft. 1.6.0 – Design „Startnummer bei Nacht“
    Nachtblau als Grund (schont den Akku beim Laufen mit Display an),
    die Einheit des Tages als Startnummer aus Papier, Zahlen in Big Shoulders Display. */
 @font-face{font-family:"Big Shoulders Display";src:url(bigshoulders-800.woff2) format("woff2");font-weight:800;font-display:swap}
@@ -329,10 +329,6 @@ body.paused .segcard,body.paused .free-time{opacity:.5}
 @media (prefers-reduced-motion:reduce){.gpsbox .dot{animation:none}.confetti{display:none}*{transition-duration:.01ms!important}}
 .big{text-align:left}.big .v{font:800 34px/1 var(--display)}.big .v small{font:600 13px/1 -apple-system,system-ui,sans-serif;color:var(--sub);margin-left:3px}.big .l{font-size:12.8px;color:var(--sub);margin-top:3px}
 .bib .big .v small,.bib .big .l{color:var(--print-sub)}
-.route{background:transparent;padding:0}
-.route svg{width:100%;height:auto;display:block}
-.routesvg .rt{fill:none;stroke:var(--run);stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round}
-.routesvg .rs{fill:var(--good);stroke:var(--night);stroke-width:2}.routesvg .re{fill:var(--paper);stroke:var(--night);stroke-width:2}
 .split{display:grid;grid-template-columns:46px 1fr 64px;align-items:center;gap:10px;padding:7px 0;font-size:14.5px;border-bottom:1px solid var(--line)}
 .split .sb{height:6px;border-radius:99px;background:var(--lane2);overflow:hidden}.split .sb i{display:block;height:100%;background:var(--run);border-radius:99px}
 .sticky-bottom{position:sticky;bottom:calc(12px + var(--sb));z-index:5;margin-top:16px;box-shadow:0 -12px 24px var(--night)}
@@ -451,3 +447,62 @@ ul.small{padding-left:20px;margin:6px 0 10px}ul.small li{margin:6px 0}
 .split.hz .sb{height:10px;border-radius:4px;background:transparent}
 .split.hz .sb i{border-radius:0 4px 4px 0}
 .split.hz .num{text-align:right}
+
+/* Karte (Kartenbilder von OpenStreetMap, hier dunkel eingefärbt) */
+.map{position:relative;overflow:hidden;border-radius:16px;background:var(--lane);isolation:isolate;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.map.still{height:clamp(200px,60vw,300px);margin-top:12px}
+.mt,.ml{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.mt{transform:translateZ(0);filter:invert(1) hue-rotate(185deg) saturate(.45) brightness(1.75) contrast(1.1)}
+.mt img{position:absolute;left:0;top:0;max-width:none;opacity:0;transition:opacity .2s}.mt img.ok{opacity:1}
+.map.tiles::before{content:"";position:absolute;inset:0;z-index:1;background:rgba(26,53,131,.38);pointer-events:none}
+.ml{z-index:2;display:block;overflow:hidden}
+.ml path{fill:none;vector-effect:non-scaling-stroke;stroke-linecap:round;stroke-linejoin:round}
+.ml .rc{stroke:var(--night);stroke-width:9;opacity:.75}.ml .rt{stroke:var(--run);stroke-width:5}
+.ml .rs{fill:var(--good)}.ml .re{fill:var(--paper)}.ml .rs,.ml .re{stroke:var(--night);stroke-width:2}
+.ml .me{fill:var(--paper);stroke:var(--run);stroke-width:4}.ml .ma{fill:var(--paper);opacity:.16}
+.mw{position:absolute;left:12px;top:10px;right:64px;z-index:3;font-size:13px;color:var(--text);pointer-events:none}
+.mc{position:absolute;right:0;bottom:0;z-index:3;font-size:11px;line-height:1.3;padding:3px 10px 4px 9px;border-radius:9px 0 0 0;background:rgba(15,24,48,.82);text-decoration:none}
+.mz{position:absolute;right:8px;top:8px;z-index:3;display:grid;gap:8px}
+.mz button{width:40px;height:40px;border:0;border-radius:12px;background:rgba(15,24,48,.82);display:flex;align-items:center;justify-content:center;font:800 30px/1 var(--display);color:var(--text)}
+.mz .i{width:20px;height:20px}
+.mup{position:absolute;left:0;bottom:0;z-index:3;font-size:13px;line-height:1;padding:7px 12px 7px 12px;border-radius:0 12px 0 0;background:rgba(15,24,48,.82)}
+.mup b{font:800 24px/1 var(--display);margin-right:3px}
+
+/* Laufseite: Die Karte füllt den Platz zwischen Zahlen und Knöpfen, die Knöpfe bleiben immer erreichbar */
+.runbox{display:flex;flex-direction:column;min-height:calc(100vh - var(--st) - var(--sb) - 36px);min-height:calc(100dvh - var(--st) - var(--sb) - 36px)}
+.runbox>*{flex:none}
+.runbox .run-top{margin-bottom:12px}
+.runbox .segcard{padding-top:clamp(10px,1.7vh,16px);padding-bottom:clamp(10px,1.7vh,16px)}
+.runbox .seg-label{font-size:clamp(26px,3.7vh,32px)}
+.runbox .seg-time{font-size:clamp(76px,min(30vw,13.4vh),120px);margin-top:8px}
+.runbox .stat{padding-top:clamp(5px,1.05vh,10px);padding-bottom:clamp(5px,1.05vh,10px)}
+.runbox .stat .v{font-size:clamp(36px,5.2vh,44px)}
+.runbox .statgrid,.runbox .total{margin-top:12px}
+.runbox .map{flex:1 0 104px;max-height:360px;margin-top:12px}
+.runbox .run-ctrl{position:sticky;bottom:0;z-index:5;margin:auto 0 calc(-20px - var(--sb));padding:14px 0 calc(20px + var(--sb));background:var(--night)}
+@media (max-height:700px){ /* kleine iPhones */
+  .runbox .map{flex-basis:84px}.runbox .btn.big{min-height:54px}.runbox .seg-next{margin-top:6px;font-size:14px}
+  .runbox .run-ctrl{padding:10px 0 calc(14px + var(--sb))}.runbox .run-top{margin-bottom:8px}
+}
+
+/* Große Karte */
+.bigmap{position:fixed;inset:0;z-index:45;display:flex;flex-direction:column;background:var(--night);touch-action:none;overscroll-behavior:contain}
+.bigmap .map{flex:1;min-height:0;border-radius:0;cursor:grab;touch-action:none}
+.bigmap .mz{right:12px;top:12px}
+.bigmap .mz button{width:50px;height:50px;border-radius:14px;font-size:38px}.bigmap .mz .i{width:24px;height:24px}
+.bigmap .mz button.on{color:var(--run)}
+.bm-top,.bm-foot{width:100%;max-width:560px;margin:0 auto}
+.bm-top{--accent:var(--walk);display:flex;align-items:center;gap:14px;padding:calc(var(--st) + 12px) 18px 12px}
+.bm-top[data-k=run]{--accent:var(--run)}.bm-top[data-k=jog]{--accent:#b9531d}.bm-top[data-k=fast]{--accent:var(--fast)}.bm-top[data-k=done]{--accent:var(--good)}
+.bm-main{flex:1;min-width:0}
+.bm-label{font:800 26px/1.1 var(--display);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px}
+.bm-top .bar{background:rgba(244,245,240,.14)}.bm-top .bar i{background:var(--accent)}
+.bm-big{font:800 58px/.9 var(--display)}
+.bm-foot{padding:12px 18px calc(18px + var(--sb))}
+.bm-stats{display:grid;grid-template-columns:repeat(4,auto);justify-content:space-between;gap:10px}
+.bm-stats .v{font:800 34px/1 var(--display)}.bm-stats .l{font-size:12px;color:var(--sub);margin-top:2px}
+.bm-foot .run-ctrl{margin-top:12px}
+body.paused .bm-big{opacity:.5}
+
+/* Höhenprofil */
+.chart .afill{fill:var(--run);opacity:.16}
